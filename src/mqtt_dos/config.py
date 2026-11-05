@@ -36,7 +36,6 @@ class RunConfig:
     test_size: float = 0.2
     n_trials: int = 30
     cv_folds: int = 5
-    top_k: int = 15
     tune_subsample: dict[str, int] = field(default_factory=lambda: {"SVM": 15_000})
     models: tuple[str, ...] = MODEL_NAMES
     selectors: tuple[str, ...] = SELECTOR_NAMES

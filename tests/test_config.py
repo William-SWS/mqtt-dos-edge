@@ -52,3 +52,8 @@ def test_unknown_model_is_rejected():
 def test_parts_must_leave_tune_rows(validation_size, test_size):
     with pytest.raises(ValueError, match="ajuste"):
         RunConfig(validation_size=validation_size, test_size=test_size)
+
+
+def test_budget_is_not_a_config_field():
+    with pytest.raises(TypeError, match="top_k"):
+        RunConfig(top_k=15)

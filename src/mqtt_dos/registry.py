@@ -1,7 +1,7 @@
 """O registro dos sete modelos: o que cada um precisa para entrar no Pipeline."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sklearn.base import ClassifierMixin
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis, QuadraticDiscriminantAnalysis
@@ -13,6 +13,7 @@ from sklearn.tree import DecisionTreeClassifier
 
 from mqtt_dos.config import RunConfig
 from mqtt_dos.pipeline import build_pipeline
+from mqtt_dos.subsample import SubsampledClassifier
 
 
 @dataclass(frozen=True)
@@ -20,23 +21,31 @@ class ModelSpec:
     """Tudo o que o resto do pacote precisa saber sobre um modelo."""
 
     name: str
-    factory: Callable[[int], ClassifierMixin]  # recebe a seed e devolve um classificador
-    search_space: dict[str, tuple]  # hiperparâmetro -> tupla que o descreve
+    factory: Callable[[int], ClassifierMixin]
+    search_space: dict[str, tuple]
     needs_scaling: bool
     needs_calibration: bool
+    train_subsample: int | None = None
+
+    def estimator(self, seed: int) -> ClassifierMixin:
+        """O modelo que entra no Pipeline: a fábrica, com a subamostra quando há uma."""
+        estimator = self.factory(seed)
+        if self.train_subsample is not None:
+            estimator = SubsampledClassifier(estimator, self.train_subsample, seed)
+        return estimator
 
     def pipeline(self, seed: int, *, calibrate: bool | None = None) -> Pipeline:
         """O Pipeline de inferência do modelo; `calibrate` força ligar ou desligar a calibração."""
         use_calibration = self.needs_calibration if calibrate is None else calibrate
         return build_pipeline(
-            self.factory(seed), scale=self.needs_scaling, calibrate=use_calibration
+            self.estimator(seed), scale=self.needs_scaling, calibrate=use_calibration
         )
 
 
 SPECS = (
     ModelSpec(
         "LDA",
-        lambda seed: LinearDiscriminantAnalysis(),  # o LDA não tem random_state
+        lambda seed: LinearDiscriminantAnalysis(),
         {
             "solver": ("categorical", ["svd", "lsqr"]),
             "shrinkage": ("categorical", ["auto", None], {"solver": "lsqr"}),
@@ -46,7 +55,7 @@ SPECS = (
     ),
     ModelSpec(
         "QDA",
-        lambda seed: QuadraticDiscriminantAnalysis(reg_param=0.01),  # reg_param=0 não ajusta
+        lambda seed: QuadraticDiscriminantAnalysis(reg_param=0.01),
         {"reg_param": ("float", 0.01, 0.95)},
         needs_scaling=True,
         needs_calibration=True,
@@ -60,7 +69,7 @@ SPECS = (
     ),
     ModelSpec(
         "DecisionTree",
-        lambda seed: DecisionTreeClassifier(random_state=seed),  # a seed desempata as features
+        lambda seed: DecisionTreeClassifier(random_state=seed),
         {
             "max_depth": ("int", 2, 20),
             "min_samples_split": ("int", 2, 15),
@@ -71,7 +80,6 @@ SPECS = (
     ),
     ModelSpec(
         "RandomForest",
-        # n_jobs=1: o Optuna (ticket 07) já paraleliza por fora
         lambda seed: RandomForestClassifier(random_state=seed, n_jobs=1),
         {
             "n_estimators": ("int", 30, 120),
@@ -96,7 +104,6 @@ SPECS = (
     ),
     ModelSpec(
         "SVM",
-        # sem probability=True: a calibração dá as probabilidades
         lambda seed: SVC(random_state=seed),
         {"C": ("log_float", 0.1, 100.0), "gamma": ("categorical", ["scale", "auto"])},
         needs_scaling=True,
@@ -107,4 +114,8 @@ SPECS = (
 
 def model_registry(config: RunConfig) -> dict[str, ModelSpec]:
     """Os modelos que o `RunConfig` pede, na ordem do registro."""
-    return {spec.name: spec for spec in SPECS if spec.name in config.models}
+    return {
+        spec.name: replace(spec, train_subsample=config.tune_subsample.get(spec.name))
+        for spec in SPECS
+        if spec.name in config.models
+    }

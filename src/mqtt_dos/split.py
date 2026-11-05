@@ -18,6 +18,11 @@ class SplitIndices:
     test: np.ndarray
 
 
+def combined_strata(y: pd.Series, is_mqtt: pd.Series) -> np.ndarray:
+    """O rótulo combinado classe × "é MQTT?", que espalha os MQTT normais pelas partes."""
+    return (2 * (y == POSITIVE_CLASS) + is_mqtt).to_numpy()
+
+
 def _hold_out(
     strata: np.ndarray, groups: np.ndarray, size: float, seed: int
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -36,7 +41,7 @@ def split_three_way(
     seed: int = 42,
 ) -> SplitIndices:
     """Ajuste/validação/teste por fluxo, estratificado pela classe e por "é MQTT?"."""
-    strata = (2 * (y == POSITIVE_CLASS) + is_mqtt).to_numpy()
+    strata = combined_strata(y, is_mqtt)
     flow_ids = groups.to_numpy()
     rest, test = _hold_out(strata, flow_ids, test_size, seed)
     share_of_rest = validation_size / (1 - test_size)

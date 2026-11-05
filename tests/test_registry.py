@@ -1,10 +1,12 @@
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.dummy import DummyClassifier
 
 from mqtt_dos import RunConfig
 from mqtt_dos.config import MODEL_NAMES
 from mqtt_dos.registry import SPECS, model_registry
+from mqtt_dos.subsample import SubsampledClassifier
 
 NAN = float("nan")
 FLAGS = {
@@ -94,3 +96,41 @@ def test_calibration_can_be_turned_off():
     model = spec.pipeline(0, calibrate=False).fit(X, y).named_steps["model"]
 
     assert not hasattr(model, "calibrated_classifiers_")
+
+
+def test_train_subsample_comes_from_the_config():
+    registry = model_registry(RunConfig())
+
+    assert registry["SVM"].train_subsample == 15_000
+    assert registry["LDA"].train_subsample is None
+
+
+def fitted_svm(n_samples):
+    X, y = make_data(300)
+    config = RunConfig(models=("SVM",), tune_subsample={"SVM": n_samples})
+    return model_registry(config)["SVM"].pipeline(0).fit(X, y)
+
+
+def test_svm_final_fit_uses_subsample():
+    model = fitted_svm(100).named_steps["model"]
+
+    final_estimator = model.calibrated_classifiers_[0].estimator
+
+    assert final_estimator.n_train_ == 100
+
+
+def test_subsample_keeps_class_proportions():
+    X = pd.DataFrame({"a": np.arange(300.0)})
+    y = pd.Series(["DoS"] * 270 + ["normal"] * 30)
+
+    subsample = SubsampledClassifier(DummyClassifier(strategy="prior"), 100).fit(X, y)
+
+    assert np.allclose(subsample.estimator_.class_prior_, [0.9, 0.1])
+
+
+def test_subsample_is_ignored_when_data_is_smaller():
+    X, y = make_data(60)
+
+    subsample = SubsampledClassifier(DummyClassifier(), 100).fit(X, y)
+
+    assert subsample.n_train_ == 60
