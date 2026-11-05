@@ -32,6 +32,7 @@ class RunConfig:
 
     run_name: str = "paper_protocol"
     random_state: int = 42
+    validation_size: float = 0.2
     test_size: float = 0.2
     n_trials: int = 30
     cv_folds: int = 5
@@ -43,6 +44,12 @@ class RunConfig:
     def __post_init__(self) -> None:
         if not 0 < self.test_size < 1:
             raise ValueError(f"test_size deve estar entre 0 e 1, recebido {self.test_size}")
+        if not 0 < self.validation_size < 1:
+            raise ValueError(
+                f"validation_size deve estar entre 0 e 1, recebido {self.validation_size}"
+            )
+        if self.validation_size + self.test_size >= 1:
+            raise ValueError("validation_size + test_size precisa deixar linhas para o ajuste")
         if self.cv_folds < 2:
             raise ValueError(f"cv_folds deve ser pelo menos 2, recebido {self.cv_folds}")
         unknown_models = set(self.models) - set(MODEL_NAMES)

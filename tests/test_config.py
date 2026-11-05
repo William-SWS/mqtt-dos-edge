@@ -46,3 +46,9 @@ def test_invalid_test_size_is_rejected(test_size):
 def test_unknown_model_is_rejected():
     with pytest.raises(ValueError, match="XGBoost"):
         RunConfig(models=("LDA", "XGBoost"))
+
+
+@pytest.mark.parametrize(("validation_size", "test_size"), [(0.5, 0.5), (0.6, 0.4), (0.8, 0.3)])
+def test_parts_must_leave_tune_rows(validation_size, test_size):
+    with pytest.raises(ValueError, match="ajuste"):
+        RunConfig(validation_size=validation_size, test_size=test_size)
