@@ -1,0 +1,28 @@
+## Chave de fluxo: a conversa a que cada pacote pertence.
+
+import pandas as pd
+
+NO_PORT = "-"
+
+
+def endpoint_pair(  ## 'menor <-> maior' em cada linha: a mesma chave nos dois sentidos.
+    a: pd.Series, b: pd.Series
+) -> pd.Series:
+    a_first = a <= b
+    return a.where(a_first, b) + " <-> " + b.where(a_first, a)
+
+
+def _port(  ## Porta como texto ('1883', e não '1883.0'); '-' quando o pacote não tem porta TCP.
+    port: pd.Series,
+) -> pd.Series:
+    return port.astype("Int64").astype(str).fillna(NO_PORT)
+
+
+def flow_key(  ## Fluxo bidirecional de cada pacote: IP:porta das duas pontas; sem IP, o par de MAC.
+    raw: pd.DataFrame,
+) -> pd.Series:
+    source = raw["ip.src"] + ":" + _port(raw["tcp.srcport"])
+    destination = raw["ip.dst"] + ":" + _port(raw["tcp.dstport"])
+    by_ip = endpoint_pair(source, destination)
+    by_mac = "mac " + endpoint_pair(raw["eth.src"], raw["eth.dst"])
+    return by_ip.where(raw["ip.src"].notna(), by_mac).rename("flow")

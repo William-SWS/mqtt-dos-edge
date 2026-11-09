@@ -1,0 +1,67 @@
+[build-system]
+requires = ["uv_build>=0.11.17,<0.12.0"]
+build-backend = "uv_build"
+
+[project]
+name = "mqtt_under_attack"
+version = "0.0.1"
+description = "ML pipeline for detecting DoS attacks in MQTT networks"
+authors = [
+  { name = "William-SWS" },
+]
+readme = "README.md"
+classifiers = [
+    "Programming Language :: Python :: 3",
+]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.4",
+    "optuna>=5.0.0",
+    "pandas>=3.0.6",
+    "scikit-learn>=1.9.1",
+    "seaborn>=0.13.2",
+]
+
+[tool.uv.build-backend]
+module-name = "mqtt_dos"
+
+[tool.uv.workspace]
+members = ["edge"]
+
+[tool.uv.sources]
+edge-bench = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 99
+src = ["src", "tests", "edge/src", "edge/tests"]
+include = [
+    "pyproject.toml",
+    "src/**/*.py",
+    "tests/**/*.py",
+    "edge/src/**/*.py",
+    "edge/tests/**/*.py",
+    "notebooks/**/*.ipynb",
+]
+
+[tool.ruff.lint]
+extend-select = ["I"]  # Add import sorting
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+
+[dependency-groups]
+dev = [
+    "edge-bench",
+    "httpx>=0.28.1",
+    "ipykernel>=7.4.0",
+    "mkdocs<2",
+    "mkdocs-material>=9.7.7",
+    "nbclient>=0.11.0",
+    "pytest>=9.1.1",
+    "ruff>=0.17.0",
+]
+
