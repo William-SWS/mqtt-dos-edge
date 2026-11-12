@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import sys
@@ -19,6 +20,7 @@ from edge_bench.profile import (
     make_batches,
     parse_smaps_rollup,
     profile_config,
+    read_environment,
     read_memory,
     save_durations,
     summarize,
@@ -334,3 +336,64 @@ def test_main_accepts_repeats_and_a_folder_for_the_durations(config_dir, tmp_pat
         "latency_B1_rep00.npy",
         "latency_B1_rep01.npy",
     ]
+
+
+def test_every_repetition_keeps_its_memory_and_its_own_delta_pss(config_dir, monkeypatch):
+    pss = iter([1_500, 1_600, 1_700])
+
+    def fake(config_dir, *, null, **options):
+        return {
+            "status": "ok",
+            "pss_b": 1_000 if null else next(pss),
+            "by_batch": {},
+            "durations_ns": {"1": np.arange(3)},
+        }
+
+    monkeypatch.setattr(profile, "spawn_measurement", fake)
+
+    result = profile.profile_config(config_dir, repeats=3)
+
+    assert [one["pss_b"] for one in result["measurements"]] == [1_500, 1_600, 1_700]
+    assert [one["delta_pss_b"] for one in result["measurements"]] == [500, 600, 700]
+    assert "durations_ns" not in result["null_measurement"]
+    assert all("durations_ns" not in one for one in result["measurements"])
+
+
+def test_main_writes_one_json_line_per_configuration(config_dir, tmp_path):
+    target = tmp_path / "saida" / "profile.jsonl"
+
+    main(
+        [str(config_dir), str(config_dir), "--n-calls", "20", "--warmup", "2"]
+        + ["--batch-sizes", "1", "--repeats", "2", "--json-out", str(target)]
+    )
+
+    lines = [json.loads(line) for line in target.read_text().splitlines()]
+    assert len(lines) == 2
+    assert lines[0]["status"] == "ok"
+    assert [one["pss_b"] > 0 for one in lines[0]["measurements"]] == [True, True]
+    assert set(lines[0]["environment_before"]) == {"temp_c", "governor", "freq_khz"}
+    assert lines[0]["finished_at"]
+
+
+def test_main_refuses_to_overwrite_the_json_file_before_measuring(config_dir, tmp_path):
+    target = tmp_path / "profile.jsonl"
+    target.write_text("antigo\n")
+
+    with pytest.raises(SystemExit):
+        main([str(config_dir), "--json-out", str(target)])
+
+    assert target.read_text() == "antigo\n"
+
+
+def test_read_environment_reads_the_files_and_tolerates_missing_ones(tmp_path):
+    thermal = tmp_path / "temp"
+    thermal.write_text("58300\n")
+    cpufreq = tmp_path / "cpufreq"
+    cpufreq.mkdir()
+    (cpufreq / "scaling_governor").write_text("ondemand\n")
+
+    assert read_environment(thermal, cpufreq) == {
+        "temp_c": 58.3,
+        "governor": "ondemand",
+        "freq_khz": None,
+    }

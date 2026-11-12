@@ -3,6 +3,8 @@
 import argparse
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import datetime
+import json
 import multiprocessing
 import os
 from pathlib import Path
@@ -26,6 +28,8 @@ THREAD_VARIABLES = (
     "BLIS_NUM_THREADS",
 )
 SMAPS_ROLLUP = Path("/proc/self/smaps_rollup")
+THERMAL_ZONE = Path("/sys/class/thermal/thermal_zone0/temp")
+CPUFREQ = Path("/sys/devices/system/cpu/cpu0/cpufreq")
 
 
 def parse_smaps_rollup(  ## Os campos "Nome: N kB" do smaps_rollup, em bytes.
@@ -262,14 +266,36 @@ def profile_config(  ## Mede uma configuração (ou o modelo nulo) em `repeats` 
         "repetitions": [one["by_batch"] for one in measurements],
     }
     if null_model:
-        return measured | {"model_size_disk_b": 0, "delta_pss_b": 0}
+        return measured | {"model_size_disk_b": 0, "delta_pss_b": 0, "measurements": measurements}
     baseline = spawn_measurement(config_dir, null=True, **options)
     if baseline["status"] != "ok":
         return baseline
+    baseline.pop("durations_ns", None)
     return measured | {
         "model_size_disk_b": (config_dir / "pipeline.joblib").stat().st_size,
         "null_pss_b": baseline["pss_b"],
         "delta_pss_b": measured["pss_b"] - baseline["pss_b"],
+        "measurements": [
+            one | {"delta_pss_b": one["pss_b"] - baseline["pss_b"]} for one in measurements
+        ],
+        "null_measurement": baseline,
+    }
+
+
+def read_environment(  ## A temperatura do chip, o governor e a frequência da CPU neste instante; `None` onde o sistema não expõe o arquivo.
+    thermal: Path = THERMAL_ZONE, cpufreq: Path = CPUFREQ
+) -> dict:
+    def read(path: Path) -> str | None:
+        try:
+            return path.read_text().strip()
+        except OSError:
+            return None
+
+    temp, freq = read(thermal), read(cpufreq / "scaling_cur_freq")
+    return {
+        "temp_c": None if temp is None else int(temp) / 1000,
+        "governor": read(cpufreq / "scaling_governor"),
+        "freq_khz": None if freq is None else int(freq),
     }
 
 
@@ -299,8 +325,14 @@ def main(  ## `python -m edge_bench.profile CONFIG_DIR...`: mede cada configura�
     parser.add_argument("--batch-sizes", type=int, nargs="+", default=[1, 1024])
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--durations-dir", type=Path, default=None)
+    parser.add_argument("--json-out", type=Path, default=None)
     args = parser.parse_args(argv)
+    if args.json_out is not None:
+        if args.json_out.exists():
+            parser.error(f"{args.json_out} já existe; use outro nome para não sobrescrever")
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
     for config_dir in args.config_dirs:
+        before = read_environment()
         result = profile_config(
             config_dir,
             batch_sizes=tuple(args.batch_sizes),
@@ -309,7 +341,16 @@ def main(  ## `python -m edge_bench.profile CONFIG_DIR...`: mede cada configura�
             repeats=args.repeats,
             durations_dir=args.durations_dir,
         )
+        after = read_environment()
         print(summary_line(result), flush=True)
+        if args.json_out is not None:
+            record = result | {
+                "environment_before": before,
+                "environment_after": after,
+                "finished_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            }
+            with args.json_out.open("a", encoding="utf-8") as file:
+                file.write(json.dumps(record) + "\n")
 
 
 if __name__ == "__main__":
