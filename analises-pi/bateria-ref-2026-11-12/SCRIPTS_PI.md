@@ -498,6 +498,121 @@ sobrevive à queda do SSH.
   temperatura foi de 51 °C (início) a 75,4 °C (fim do SVM B=1024). Os dados estão em
   `outputs/paper_protocol/device/` e os CSVs consolidados em `.../csv/ref_*.csv` (decisão 165).
 
+### 9. Roteiro: latência via HTTP em loopback (SLA p95 ≤ 10 ms, B = 1)
+
+Mede o que a bateria da entrada 8 não mediu: a latência **via HTTP** (`/ping`, `/predict`, `/predict-json` e os dois
+canários) de 7 modelos, com o cliente de carga **no próprio Pi, em loopback**. Escolhas da autora em 2026-11-12:
+desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais dois passos no **PC**. Cada rodada de
+5 repetições leva, por estimativa minha (não medida), **cerca de 1h15 (faixa de 1h05 a 1h35)**, corrigida na decisão
+171; o teste curto do passo 3 mede melhor.
+
+- **Condição:** desktop desligado, governor `performance` (a de referência, decisão 159), 1 thread no servidor
+  (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` e `MKL_NUM_THREADS` = 1, conferidas pelo `/meta`; o cliente **aborta** se
+  o `/meta` mostrar outro número). **Servidor no núcleo 2 e cliente no núcleo 3** (`taskset`); os núcleos 0 e 1 ficam
+  para o sistema. A bateria da entrada 8 **não** fixou núcleos: isso muda a condição e entra como limitação.
+- **Código:** `analises-pi/sla-http-2026-11-12/cliente_http.py` (o cliente) e `sla_http.sh` (o laço). O cliente só usa
+  a biblioteca padrão e o NumPy. Ele serve até o ticket 20 criar o `loadgen.py` oficial.
+- **O que cada processo faz:** o `sla_http.sh` sobe o servidor (`uvicorn`, 1 worker, `127.0.0.1:8768`, **novo a cada
+  execução**), chama o cliente e derruba o servidor. O cliente espera o `/health`, confere o `/meta`, faz 10 chamadas de
+  aquecimento e 100 medidas em cada canário (CPU e memória, antes), depois 200 de aquecimento e 2000 medidas em
+  `/ping`, `/predict` e `/predict-json` (B = 1, uma requisição por vez, conexão persistente), e de novo os canários
+  (depois). As linhas de X_test são percorridas em ciclo; os corpos (binário e JSON) são montados **antes** de cronometrar,
+  então a serialização do cliente fica fora. O cliente confere que as predições do `/predict` batem com as esperadas
+  pelo treino e aborta se algo diferir ou se um status não for 200.
+- **Ordem:** 5 rodadas; em cada uma, os 7 modelos (`DecisionTree`, `LDA`, `GaussianNB`, `QDA`, `GradientBoosting`,
+  `SVM`, `RandomForest`, todos com `LowVariance`). Nas rodadas 2 e 4 a ordem é inversa, para a temperatura não coincidir
+  sempre com o mesmo modelo. A árvore **não** abre nem fecha a bateria como controle de deriva (a deriva sai da
+  comparação entre rodadas).
+- **Saídas** (em `outputs/device/sla_http/`): `<modelo>/<endpoint>_rep<NN>.npy` (durações em ns, na ordem das
+  chamadas), `<modelo>/rep<NN>.json` (p50, p95 e p99 de cada endpoint, versões, governor, temperatura e frequência
+  antes e depois) e `servidor_<modelo>_rep<N>.log`. O log da bateria fica ao lado, em `outputs/device/sla_http.log`
+  (com temperatura e `throttled` antes e depois de cada execução). O cliente recusa um `rep<NN>.json` que já existe.
+- **Método estatístico (pré-registrado em 2026-11-12, antes dos dados; decisão 170):**
+  - Desfecho principal: o p95 do `/predict` com B = 1, por modelo; IC pelo método da decisão 164 (bootstrap de dois
+    níveis com blocos circulares, 2000 reamostragens, semente 42; no p95, a união com o IC-t das repetições).
+  - Veredito do SLA por modelo: **passa** se o limite superior do IC do p95 for ≤ 10 ms; **falha** se o limite inferior
+    for > 10 ms; **inconclusivo** nos demais casos. O SLA é revisável até o fim do ticket 19 (decisão 157).
+  - Decomposição, descritiva (sem teste): custo do HTTP = p50 do `/ping`; custo do modelo via HTTP = p50 do `/predict`
+    menos p50 do `/ping`, comparado ao p50 em processo da bateria; custo do JSON = p50 do `/predict-json` menos p50 do
+    `/predict`.
+  - Os canários servem de linha de base e de detector de deriva (antes e depois, por execução). Uma execução com
+    `throttled` diferente de `0x0` é descartada e repetida; a temperatura só é registrada.
+- **O que NÃO cobre:** rede (Wi-Fi, Tailscale, um cliente em outra máquina), concorrência (um cliente, sem fila),
+  a serialização do JSON no cliente, a extração de variáveis, a qualidade da predição e outras máquinas. A latência
+  daqui **não** é a que um cliente remoto veria. Exploratório, de um Pi e um boot; sem valor para o artigo.
+- **Limitações:** o cliente divide o Pi com o servidor (núcleos separados, mas o mesmo chip, cache e temperatura); o
+  piso de custo do cliente está dentro do `/ping`, igual para todos os modelos, e some na subtração, mas não é
+  medido separadamente; a API não tem cronômetro interno do servidor. Os núcleos fixos mudam a condição em relação à
+  entrada 8 (pode mudar a cauda, ver a decisão 158).
+
+1. No **PC**, copiar a pasta para o Pi (a pasta `analises-pi` pode não existir no Pi, por isso o `mkdir`):
+
+   ```bash
+   ssh larces@100.97.210.57 'mkdir -p ~/mqtt-dos-edge/analises-pi'
+   rsync -av /home/william/Projetos/mqtt-dos-edge/analises-pi/sla-http-2026-11-12 larces@100.97.210.57:~/mqtt-dos-edge/analises-pi/
+   ```
+
+2. No `PI-1`, conferir que o bundle e os arquivos estão lá, que nada roda ao lado, e preparar a condição de referência:
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   ls analises-pi/sla-http-2026-11-12                 # cliente_http.py  sla_http.sh
+   ls outputs/paper_protocol/pi/bundle/configs | wc -l   # 11
+   pgrep -fa 'uvicorn|edge_bench|tee -a outputs/device/ambiente.log' || echo "nada rodando ao lado"
+   sudo systemctl stop lightdm; systemctl is-active lightdm
+   echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   vcgencmd get_throttled; vcgencmd measure_temp
+   ```
+
+   Esperado: `nada rodando ao lado`, `inactive`, `performance` (quatro vezes), `throttled=0x0`. Se a API estiver ligada em
+   outro terminal, pare-a (Ctrl+C) antes.
+
+3. No `PI-1`, **teste curto** (1 modelo, 1 repetição, 50 chamadas; leva uns 2 minutos; confere o `/meta`, a predição e
+   os arquivos, e serve para estimar o tempo de cada endpoint; não é resultado):
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   OUT=outputs/device/sla_http_smoke N_CALLS=50 WARMUP=10 REPS=1 MODELS=LowVariance__DecisionTree \
+     bash analises-pi/sla-http-2026-11-12/sla_http.sh
+   ```
+
+   A primeira linha deve ser `governor=performance lightdm=inactive`; devem sair sete linhas de p50/p95/p99
+   (`canary_cpu_before` … `canary_mem_after`) e depois `fim=`. Se aparecer `FALHOU` ou `o /meta mostra threads`, cole a
+   saída para eu olhar **antes** de lançar a bateria. Cole também as linhas `ping`, `predict` e `predict_json`: com
+   elas eu calculo melhor a duração.
+
+4. No `PI-1`, lançar a bateria (continua se o SSH cair) e acompanhar:
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   nohup bash analises-pi/sla-http-2026-11-12/sla_http.sh > outputs/device/sla_http.log 2>&1 &
+   tail -f outputs/device/sla_http.log          # Ctrl+C sai do tail e não para a bateria
+   ```
+
+   O fim é a linha `fim=...`. Linhas `FALHOU:` indicam execuções a repetir (veja abaixo).
+
+5. Depois de `fim=`, no `PI-1`, devolver o padrão:
+
+   ```bash
+   echo ondemand | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   sudo systemctl start lightdm
+   ```
+
+6. No **PC**, trazer os dados (sem `--delete`; traz também o log e o teste curto):
+
+   ```bash
+   rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device /home/william/Projetos/mqtt-dos-edge/outputs/paper_protocol/
+   ```
+
+- **Se uma execução falhar:** o `sla_http.log` mostra qual. O cliente recusa um `rep<NN>.json` que já existe, então
+  para repetir só aquela, apague os arquivos dela (`outputs/device/sla_http/<modelo>/*_rep<NN>.*`) e rode, no `PI-1`,
+  `REP_LIST=<N> MODELS=<modelo> nohup bash analises-pi/sla-http-2026-11-12/sla_http.sh >> outputs/device/sla_http.log 2>&1 &`
+  (a repetição e o modelo vêm do log).
+- **Se parar a bateria:** `pkill -f sla_http.sh; pkill -f cliente_http.py; pkill -f 'uvicorn --factory edge_bench.api'`.
+- **Execuções no Pi:** nenhuma ainda. O cliente e o script foram testados na máquina de desenvolvimento (2 modelos, 2
+  repetições, 50 chamadas): rodaram sem erro, a conferência do `/meta` e das predições passou, e o servidor foi
+  derrubado ao fim de cada execução. Os números desse teste (PC, sem valor) não vão para nenhuma tabela.
+
 ---
 
 ## Planejados (ainda não existem)
