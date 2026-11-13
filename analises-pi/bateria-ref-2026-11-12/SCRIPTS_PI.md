@@ -1,0 +1,510 @@
+# Scripts que rodam no Pi
+
+Lista dos scripts e comandos que rodam **no Raspberry Pi** e têm relação com a obtenção de estatísticas
+(latência, memória, ambiente) ou com a inferência. Serve para saber, sem abrir o código, **o que existe, como
+rodar, o que sai e o que já foi executado no dispositivo**.
+
+## Como manter esta lista
+
+- Todo script ou comando importante que passe a rodar no Pi entra aqui, **no fim da seção "Scripts"**, no
+  mesmo formato dos anteriores. "Importante" = produz uma estatística, serve a inferência ou confere o que o
+  Pi roda. Um `ls` ou um `cd` não entram.
+- Ao criar ou alterar um script, atualize a entrada dele (comando, saídas, última execução).
+- Ao rodar um script no Pi pela primeira vez, ou de novo em outras condições, acrescente uma linha em
+  "Execuções" da entrada dele.
+- Nenhum número desta lista vale como resultado do artigo, a não ser que a entrada diga que foi medido nas
+  condições do protocolo (governor `performance`, nada rodando ao lado, escopo dedicado).
+- Quem registra a mudança é o agente que a fez, junto da decisão em `docs/decisions.md`.
+
+Convenção dos caminhos: os comandos rodam **no Pi**, dentro de `~/mqtt-dos-edge`. O ambiente é o do
+`uv sync --package edge-bench --no-dev`.
+
+---
+
+## Scripts
+
+### 1. Profiler de uma configuração (`edge_bench.profile`)
+
+Mede uma configuração (seletor × modelo) em processo novo: tamanho em disco, memória (PSS e ΔPSS contra um
+modelo nulo) e a latência do `predict` em processo, com cada tamanho de lote B.
+
+- **Código:** `edge/src/edge_bench/profile.py`
+- **Comando** (com a API parada):
+
+  ```bash
+  uv run --package edge-bench python -m edge_bench.profile \
+    outputs/paper_protocol/pi/configs/LowVariance__DecisionTree \
+    --repeats 3 --durations-dir outputs/device/durations
+  ```
+
+- **Opções:** `--n-calls` (2.000), `--warmup` (200), `--batch-sizes` (1 1024), `--repeats` (1),
+  `--durations-dir` (sem gravação), `--json-out` (sem gravação; recusa um arquivo que já existe).
+  Aceita várias pastas de configuração de uma vez.
+- **Lê:** a pasta da configuração em `outputs/<run>/pi/configs/` (`pipeline.joblib`, `X_test.npy`, manifesto).
+- **Saída na tela:** uma linha por configuração, `config | disco | PSS | ΔPSS | B=…: p95 …`.
+- **Saída em arquivo** (só com `--durations-dir`): `<dir>/<config>/latency_B<B>_rep<NN>.npy`, as durações brutas
+  de cada chamada, em nanossegundos e na ordem das chamadas.
+- **Saída em arquivo com `--json-out`** (decisão 156): uma linha JSON por configuração (formato JSON Lines). Traz o
+  resultado completo: `measurements` (cada repetição com `pss_b`, `uss_b`, `maxrss_b`, `by_batch` e o seu
+  `delta_pss_b`), `null_measurement` (o modelo nulo), as threads, as versões, `environment_before` e
+  `environment_after` (temperatura do chip, governor e frequência, lidos **antes e depois**, nunca durante) e
+  `finished_at`. Não leva as durações brutas, que ficam nos `.npy`.
+- **Cuidados:**
+  - sem `--json-out`, a linha impressa é a da **primeira repetição** e o resto se perde;
+  - `--durations-dir` **sobrescreve** arquivos de mesmo nome: use uma pasta nova por execução;
+  - o p95 é um percentil, não um intervalo de confiança;
+  - com a API ligada a medição roda, mas sai um pouco contaminada (competição por CPU, e o PSS absoluto cai).
+- **Execuções no Pi** (Pi 4, governor `ondemand`, desktop ligado; fora do protocolo):
+
+  | Rodada | PSS | ΔPSS | p95 com B = 1 | p95 com B = 1.024 |
+  |---|---|---|---|---|
+  | 1 | 97,4 MiB | 1,24 MiB | 3.586,8 µs | 4.884,1 µs |
+  | 2 | 97,2 MiB | 1,25 MiB | 3.623,3 µs | 4.906,7 µs |
+
+  Disco: 26,0 KiB. As durações das repetições ficam no Pi, em `outputs/device/durations/`, e ainda **não foram
+  analisadas** nem copiadas para o repositório.
+
+### 2. API de inferência (`edge_bench.api:app_from_env`)
+
+Serve um modelo do bundle por HTTP e **recusa subir** se os hashes, as versões de scikit-learn e NumPy, as
+colunas ou as predições divergirem do treino.
+
+- **Código:** `edge/src/edge_bench/api.py`
+- **Comando** (deixa o terminal ocupado; pare com Ctrl+C):
+
+  ```bash
+  EDGE_BUNDLE=outputs/paper_protocol/pi/bundle EDGE_MODEL=LowVariance__DecisionTree \
+    uv run --package edge-bench uvicorn --factory edge_bench.api:app_from_env \
+    --workers 1 --host 100.97.210.57 --port 8768
+  ```
+
+- **Variáveis:** `EDGE_BUNDLE` (pasta do bundle, **não** a de `configs/`) e `EDGE_MODEL` (`<Seletor>__<Modelo>`).
+- **Endpoints:** `GET /health`, `GET /meta`, `POST /predict` (binário float64 com `X-Rows` e `X-Cols`),
+  `POST /predict-json`, `POST /ping`, `GET /canary/cpu`, `GET /canary/mem`.
+- **Cuidados:**
+  - `--host` é o IP do Tailscale do Pi, para que só a tailnet alcance a porta; sem o Tailscale ativo o servidor
+    não sobe;
+  - o serviço **registra** as threads (hoje 4) e não as impõe;
+  - medir latência HTTP do PC pela tailnet passa por relay e não vale para o protocolo.
+- **Execuções no Pi:** sobe com a paridade do startup aprovada para `LowVariance__DecisionTree`; `GET /meta`
+  consultado do PC pela tailnet. `/predict`, `/ping`, `/predict-json` e os canários **ainda não foram chamados
+  no Pi**.
+
+### 3. Conferência do bundle (`verify_bundle`)
+
+Recalcula o sha256 de cada arquivo do bundle e compara com o manifesto. Rodar depois de toda cópia para o Pi.
+
+- **Código:** `edge/src/edge_bench/bundle.py`
+- **Comando:**
+
+  ```bash
+  uv run --package edge-bench python -c "
+  from pathlib import Path
+  from edge_bench.bundle import verify_bundle
+  print(verify_bundle(Path('outputs/paper_protocol/pi/bundle')))"
+  ```
+
+- **Saída esperada:** `[]` (nenhuma diferença). Qualquer item na lista é um arquivo adulterado, faltando ou sobrando.
+- **Execuções no Pi:** `[]` na primeira cópia (bundle de 32 MB, 11 configurações).
+
+### 4. Levantamento do host (comandos C1–C16)
+
+Registra o hardware, o kernel, o cgroup, o PSI, o governor, a saúde (subtensão e temperatura), os serviços e a
+rede do Pi. É o que diz ao ticket 18 o que o dispositivo suporta. Ainda **não é um arquivo do repositório**: é
+um bloco de comandos colado no terminal.
+
+- **Origem:** relatório `docs/analises/claude-science-2026-10-30.md`, §5 (C1–C13), mais C14 a C16 (`ip -br addr`,
+  `tailscale status`, `ps … tailscaled`), acrescentados na decisão 148.
+- **Comando:** o bloco do passo 5 do guia da sessão de 2026-11-11 (começa em
+  `mkdir -p outputs/device && { echo "## C1"; … } 2>&1 | tee outputs/device/host.txt`).
+- **Saída em arquivo:** `outputs/device/host.txt`, **no Pi**.
+- **Execuções no Pi:** uma vez. Resultado resumido na decisão 148 (sem o controlador `memory` do cgroup, sem
+  PSI, governor `ondemand`, Wi-Fi, 54,0 °C em repouso).
+  Depois do reinício com `cgroup_enable=memory cgroup_memory=1 psi=1` no `cmdline.txt` (decisão 152), só o
+  C3 e o C5 foram repetidos, com outros comandos de leitura: o `cgroup.controllers` da raiz e o de
+  `user@1000.service` passaram a listar `memory`, e o `/proc/pressure/cpu` passou a existir. O `host.txt`
+  **não** foi refeito. A leitura do `memory.peak` num escopo de usuário também foi conferida
+  (`systemd-run --user --scope`, decisão 153): existe e devolveu um valor.
+
+### 5. Leituras avulsas de temperatura, frequência e governor (sugeridas, ainda não executadas)
+
+Comandos de uma linha para acompanhar o estado do Pi durante uma medição. Entram aqui porque o profiler não
+registra temperatura nem frequência.
+
+- **Temperatura e frequência a cada segundo** (em outro terminal, enquanto o profiler roda).
+  **Cuidado: não use durante uma medição de latência.** Esse laço, rodando ao lado do profiler, parece criar
+  rajadas de chamadas lentas a cada ~1 s (decisão 155). Use só para observar o aquecimento, fora das medições:
+
+  ```bash
+  while true; do echo "$(date +%T) $(vcgencmd measure_temp) $(vcgencmd measure_clock arm) $(vcgencmd get_throttled)"; sleep 1; done
+  ```
+
+- **Governor em `performance`** (some no reinício) e a volta ao `ondemand`:
+
+  ```bash
+  echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+  echo ondemand | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+  ```
+
+- **Execuções no Pi:** nenhuma registrada. A leitura de `vcgencmd measure_temp` isolada já foi feita (54,0 °C
+  em repouso e 46,2 °C depois da segunda rodada do profiler).
+
+### 6. Roteiro: profiler em condições controladas (desktop e governor)
+
+Repete o profiler da entrada 1 em duas condições novas, para separar quanto da latência vinha do desktop
+ligado e quanto do governor `ondemand`. É um **roteiro de comandos**, não um arquivo. Roda em dois terminais
+no Pi (`PI-1` e `PI-2`, duas sessões `ssh larces@100.97.210.57`) e termina com uma cópia no PC.
+
+| Condição | Desktop | Governor | Origem |
+|---|---|---|---|
+| c0 (linha de base) | ligado | `ondemand` | rodadas já feitas (entrada 1); só as durações da **última** ficaram em `outputs/device/durations/` (a segunda rodada gravou nos mesmos nomes de arquivo) |
+| c1 | desligado | `ondemand` | este roteiro |
+| c2 | desligado | `performance` | este roteiro |
+
+**Ordem (rode na sequência, sem pular):**
+
+1. `PI-1`, estado inicial (só lê):
+
+   ```bash
+   cd ~/mqtt-dos-edge && mkdir -p outputs/device
+   cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; systemctl is-active lightdm
+   vcgencmd measure_temp; vcgencmd get_throttled
+   ```
+
+   Esperado: `ondemand`, `active`, uma temperatura e `throttled=0x0`.
+
+2. `PI-2`, registrador de ambiente (deixe rodando até o passo 6). Grava, a cada segundo, hora, temperatura,
+   frequência, `throttled` e governor em `outputs/device/ambiente.log` e também mostra na tela:
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   while true; do echo "$(date +%T) $(vcgencmd measure_temp) $(vcgencmd measure_clock arm) $(vcgencmd get_throttled) gov=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor)"; sleep 1; done | tee -a outputs/device/ambiente.log
+   ```
+
+3. `PI-1`, condição c1. Marca o log, desliga só o desktop, confere, espera o Pi assentar 60 s e mede:
+
+   ```bash
+   echo "$(date +%T) MARCADOR c1: desktop desligado, ondemand" >> outputs/device/ambiente.log
+   sudo systemctl stop lightdm
+   systemctl is-active lightdm
+   sleep 60
+   uv run --package edge-bench python -m edge_bench.profile \
+     outputs/paper_protocol/pi/configs/LowVariance__DecisionTree \
+     --repeats 5 --durations-dir outputs/device/durations_c1 | tee outputs/device/profile_c1.txt
+   ```
+
+   Esperado: `inactive` depois do `stop`, e uma linha de resultado no fim.
+
+4. `PI-1`, condição c2. Marca o log, fixa o governor em `performance`, confere (quatro linhas
+   `performance`), espera 30 s e mede:
+
+   ```bash
+   echo "$(date +%T) MARCADOR c2: desktop desligado, performance" >> outputs/device/ambiente.log
+   echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   sleep 30
+   uv run --package edge-bench python -m edge_bench.profile \
+     outputs/paper_protocol/pi/configs/LowVariance__DecisionTree \
+     --repeats 5 --durations-dir outputs/device/durations_c2 | tee outputs/device/profile_c2.txt
+   ```
+
+5. `PI-1`, fim: lê o `throttled` com o Pi ainda quente e restaura o estado de antes:
+
+   ```bash
+   vcgencmd get_throttled
+   echo ondemand | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   sudo systemctl start lightdm
+   echo "$(date +%T) MARCADOR fim: ondemand e desktop restaurados" >> outputs/device/ambiente.log
+   ```
+
+   `throttled` diferente de `0x0` aqui quer dizer que houve subtensão ou limitação térmica desde o boot:
+   as medidas dessa sessão ficam sob suspeita.
+
+6. `PI-2`: Ctrl+C para parar o registrador.
+
+7. No **PC**, copiar tudo para o repositório (sem `--delete`):
+
+   ```bash
+   rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device /home/william/Projetos/mqtt-dos-edge/outputs/paper_protocol/
+   ```
+
+   Sai `outputs/paper_protocol/device/` com `host.txt`, `durations/` (c0), `durations_c1/`, `durations_c2/`,
+   `profile_c1.txt`, `profile_c2.txt` e `ambiente.log`.
+
+- **Se algo ficar estranho:** `sudo reboot` devolve o governor (`ondemand`) e o desktop ao padrão. O reinício
+  já foi testado remotamente (decisão 152).
+- **Limitações:** c2 roda depois de c1 e com o Pi mais quente; a ordem não é sorteada (a bateria do protocolo
+  sorteia). O resultado é exploratório e **não vale para o artigo**. Uma frequência fixa no máximo esquenta
+  mais; o `ambiente.log` mostra quanto.
+- **Análise depois:** com os arquivos no PC, comparar p50, p95, p99, a variação entre os processos e a
+  autocorrelação das três condições (c0, c1, c2).
+- **Execuções no Pi (c1 e c2, 5 processos cada; `ambiente.log` rodando ao lado, ver "Problema" abaixo):**
+
+  | Condição | p50 B = 1 | p95 B = 1 (mediana dos processos) | p99 B = 1 | autocorrelação lag 1 | p95 B = 1.024 |
+  |---|---|---|---|---|---|
+  | c0 (desktop ligado, `ondemand`; **antes do reinício**, sem registrador) | ~3.510 µs | 3.623 µs | ~3.730 µs | 0,15 a 0,23 | 4.952 µs |
+  | c1 (desktop desligado, `ondemand`) | ~3.500 µs | 3.716 µs | ~5.170 µs | ~0,72 | 4.994 µs |
+  | c2 (desktop desligado, `performance`) | ~3.510 µs | 3.714 µs | ~5.260 µs | ~0,73 | 5.047 µs |
+
+  - **O governor não mudou a latência:** c1 e c2 têm o mesmo p50 e o mesmo p95 (diferença de 1 µs em B = 1, dentro da variação entre processos). Na c1 o `ondemand` já estava em 1.800 MHz durante toda a medição (leitura do registrador).
+  - **Problema do roteiro (meu):** c1 e c2 foram medidas com o registrador de 1 s rodando ao lado e **depois do reinício** (com `memory` e PSI ligados), e a c0 sem registrador e antes dele. Nas c1 e c2, 1,9% das chamadas passam de 4,3 ms (na c0, 0,1%), e essas chamadas lentas vêm em aglomerados a cada **~1,016 s**, o período do laço de 1 s do registrador. Por isso o p99 sobe cerca de 40% e a autocorrelação passa de ~0,2 para ~0,7. É o efeito do observador. **Não dá para atribuir a diferença entre c0 e c1 ao desktop.**
+  - **Não é "rodar tudo de novo":** o que vale (governor sem efeito; linha de base c0) fica. Falta separar três coisas com duas execuções curtas, **sem registrador ao lado** (roteiro 6b).
+  - Temperatura nas medições (do registrador): c1 de 53 a 63 °C e c2 de 57 a 65 °C; `throttled=0x0` em todo o registro e no fim (nunca perto de 80 °C).
+
+**Roteiro 6b (corrigido): c3 e c4, sem registrador.** Só `PI-1`. A temperatura é lida **antes e depois** de cada
+medição, nunca durante.
+
+1. Estado de partida (só lê; deve estar `ondemand`, `active`, `throttled=0x0`). **Antes**, confira que nenhum
+   registrador ficou vivo de uma execução anterior (uma sessão SSH que caiu pode deixá-lo rodando) e, se houver,
+   pare-o com `kill PID`:
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   pgrep -fa 'tee -a outputs/device/ambiente.log' || echo "nenhum registrador rodando"
+   cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; systemctl is-active lightdm
+   vcgencmd measure_temp; vcgencmd get_throttled
+   ```
+
+2. c3 (desktop ligado, `ondemand`, depois do reinício):
+
+   ```bash
+   sleep 30
+   echo "antes: $(date +%T) $(vcgencmd measure_temp)" | tee outputs/device/temp_c3.txt
+   uv run --package edge-bench python -m edge_bench.profile \
+     outputs/paper_protocol/pi/configs/LowVariance__DecisionTree \
+     --repeats 5 --durations-dir outputs/device/durations_c3 | tee outputs/device/profile_c3.txt
+   echo "depois: $(date +%T) $(vcgencmd measure_temp) $(vcgencmd get_throttled)" | tee -a outputs/device/temp_c3.txt
+   ```
+
+3. c4 (desktop desligado, `ondemand`, sem registrador): desliga o desktop, espera 60 s e repete:
+
+   ```bash
+   sudo systemctl stop lightdm
+   systemctl is-active lightdm
+   sleep 60
+   echo "antes: $(date +%T) $(vcgencmd measure_temp)" | tee outputs/device/temp_c4.txt
+   uv run --package edge-bench python -m edge_bench.profile \
+     outputs/paper_protocol/pi/configs/LowVariance__DecisionTree \
+     --repeats 5 --durations-dir outputs/device/durations_c4 | tee outputs/device/profile_c4.txt
+   echo "depois: $(date +%T) $(vcgencmd measure_temp) $(vcgencmd get_throttled)" | tee -a outputs/device/temp_c4.txt
+   ```
+
+4. Restaura o desktop e, no **PC**, copia (sem `--delete`):
+
+   ```bash
+   sudo systemctl start lightdm
+   ```
+
+   ```bash
+   rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device /home/william/Projetos/mqtt-dos-edge/outputs/paper_protocol/
+   ```
+
+- **O que cada comparação responde:** c0 contra c3 (os dois com desktop e sem registrador): o efeito do reinício com `memory` e PSI ligados. c3 contra c4: o efeito do desktop. c1 contra c4 (os dois com desktop desligado): o efeito do registrador ao lado.
+- **Execuções no Pi:** c1 e c2 feitas (resultados acima). c3 e c4 também (linhas impressas, primeira repetição):
+  c3 com p95 de 3.593,6 µs (B = 1) e 4.924,0 µs (B = 1.024), 55,5 °C antes e 62,8 °C depois; c4 com 3.619,6 e
+  4.950,9 µs, 57,4 °C antes e 64,2 °C depois; `throttled=0x0` nas duas. As durações do c4 ainda não foram
+  copiadas nem analisadas. O roteiro 7 refaz tudo com a gravação completa.
+
+### 7. Roteiro: bateria balanceada com gravação completa (`--json-out`)
+
+Refaz as três condições (desktop e governor) **sem registrador ao lado**, com a gravação completa do profiler e
+em ordem balanceada. É um roteiro de comandos. Roda só no terminal `PI-1`; **nada no `PI-2`**.
+
+- **Condições:** `on_ondemand` (desktop ligado), `off_ondemand` (desligado) e `off_performance` (desligado e governor
+  `performance`). Ordem **ABCCBA** para que o aquecimento do Pi pese igual em todas: `on_ondemand_a`,
+  `off_ondemand_a`, `off_performance_a`, `off_performance_b`, `off_ondemand_b`, `on_ondemand_b`. Tempo total
+  de uns 20 minutos.
+- **Cada execução:** espera 60 s, lê temperatura e `throttled`, roda o profiler com 5 processos e grava, por nome:
+  `profile_<nome>.jsonl` (o resultado completo), `durations_<nome>/` (as durações brutas), `profile_<nome>.txt` (a
+  linha impressa) e `temp_<nome>.txt` (temperatura e `throttled` antes e depois).
+
+**Ordem:**
+
+1. No **PC**, levar o `profile.py` novo (só ele mudou; não precisa de `uv sync`):
+
+   ```bash
+   rsync -av --exclude __pycache__ edge larces@100.97.210.57:~/mqtt-dos-edge/
+   ```
+
+2. No `PI-1`, conferir que o profiler novo chegou e que nada ficou rodando (deve listar `--json-out` e responder
+   `nenhum registrador rodando`, `ondemand`, `active`, `throttled=0x0`):
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   uv run --package edge-bench python -m edge_bench.profile --help | grep json-out
+   pgrep -fa 'tee -a outputs/device/ambiente.log' || echo "nenhum registrador rodando"
+   cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor; systemctl is-active lightdm
+   vcgencmd get_throttled
+   ```
+
+3. Definir a função `rodar` (uma vez por sessão; ela roda uma condição inteira):
+
+   ```bash
+   rodar() {
+     sleep 60
+     echo "antes: $(date +%T) $(vcgencmd measure_temp) $(vcgencmd get_throttled)" | tee outputs/device/temp_$1.txt
+     uv run --package edge-bench python -m edge_bench.profile \
+       outputs/paper_protocol/pi/configs/LowVariance__DecisionTree \
+       --repeats 5 --durations-dir outputs/device/durations_$1 \
+       --json-out outputs/device/profile_$1.jsonl | tee outputs/device/profile_$1.txt
+     echo "depois: $(date +%T) $(vcgencmd measure_temp) $(vcgencmd get_throttled)" | tee -a outputs/device/temp_$1.txt
+   }
+   ```
+
+4. As seis execuções, **nesta ordem** (cada linha de `rodar` leva uns 3 minutos):
+
+   ```bash
+   rodar on_ondemand_a
+   sudo systemctl stop lightdm; systemctl is-active lightdm
+   rodar off_ondemand_a
+   echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   rodar off_performance_a
+   rodar off_performance_b
+   echo ondemand | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   rodar off_ondemand_b
+   sudo systemctl start lightdm
+   rodar on_ondemand_b
+   ```
+
+5. No **PC**, copiar (sem `--delete`):
+
+   ```bash
+   rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device /home/william/Projetos/mqtt-dos-edge/outputs/paper_protocol/
+   ```
+
+- **Se uma execução falhar no meio:** repetir com **outro nome** (por exemplo `..._a2`); o profiler recusa um
+  `.jsonl` que já existe, e as durações de uma pasta antiga seriam sobrescritas.
+- **Se algo ficar estranho:** `sudo reboot` devolve governor e desktop ao padrão.
+- **Limitações:** exploratório, sem valor para o artigo. A ordem é fixa, não sorteada (o ABCCBA só compensa uma
+  deriva linear). Os demais serviços (`docker`, `bluetooth`, `avahi` etc.) continuam ligados.
+- **Execuções no Pi:** feitas em 2026-11-11 (23:40) a 2026-11-12 (00:02), seis execuções com 5 repetições cada; o
+  `--json-out` rodou pela primeira vez no Pi e funcionou. Resumo na decisão 158. Os dados consolidados para gráficos
+  estão em `outputs/paper_protocol/device/csv/` (cinco CSVs e o prompt `PROMPT_para_agente_de_graficos.md`).
+
+### 8. Roteiro: os outros 10 modelos na condição de referência (desktop desligado e `performance`)
+
+Mede as 10 configurações que faltam (todas menos `LowVariance__DecisionTree`, já medida no roteiro 7). Roda só no
+terminal `PI-1`; **nada no `PI-2`**. A bateria leva uns 2h15 (faixa de 2h a 2h20), por isso roda num script com `nohup`, que
+sobrevive à queda do SSH.
+
+- **Condição:** desktop desligado e governor `performance`, a de referência da decisão 159 (proposta, aguardando
+  confirmação da autora).
+- **Método:** B=1 (a latência do SLA e do Pareto) sempre com 2000 chamadas, 5 repetições e aquecimento de 200, como a
+  árvore; p95 e p99 pedem isso (decisão 161). A árvore abre e fecha a bateria como controle de deriva (3 repetições).
+  Só o SVM precisa de duas execuções (B=1 e B=1024), porque o B=1024 dele leva ~0,34 s por chamada e estouraria o
+  timeout de 600 s por processo, que o profiler não expõe. O B=1024 do SVM roda com 1000 chamadas e **10 repetições**,
+  em duas metades de 5 com 5 minutos de descanso entre elas (decisão 164): as 10 000 chamadas dão ~100 pontos acima
+  do p99, e as duas metades mostram a deriva térmica.
+- **Intervalos de confiança:** o script não calcula nenhum; grava as durações brutas. O IC exploratório sai depois da
+  cópia dos dados, pelo bootstrap em dois níveis com blocos fixado na decisão 164.
+- **Teste curto (feito em 2026-11-12, 20 chamadas, 5 de aquecimento, 1 repetição; não é resultado):** p95 em ms,
+  B=1 / B=1024: GaussianNB 5,85 / 8,93; GradientBoosting 4,40 / 9,37; LDA 4,08 / 5,86; QDA 5,99 / 9,76;
+  RandomForest 22,81 / 37,92; SVM 6,84 / 341,08; MI-k5 GB 4,44 / 8,79; MI-k5 RF 22,87 / 36,59; MI-k8 GB
+  4,31 / 9,08; MI-k8 RF 22,71 / 36,86. Cada processo levou 10 a 11 s (SVM, 18 s).
+- **Arquivos por configuração:** `profile_ref_<rótulo>.jsonl`, `profile_ref_<rótulo>.txt`, `temp_ref_<rótulo>.txt` e
+  `durations_ref_<rótulo>/`, em `outputs/device/`; o log da bateria fica em `outputs/device/bateria_ref.log`.
+
+1. No `PI-1`, conferir que as 11 configurações estão lá, que nada roda ao lado e preparar a condição:
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   ls outputs/paper_protocol/pi/configs | wc -l          # 11
+   pgrep -fa 'tee -a outputs/device/ambiente.log' || echo "nenhum registrador rodando"
+   sudo systemctl stop lightdm; systemctl is-active lightdm
+   echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   vcgencmd get_throttled
+   ```
+
+2. Teste curto (cada configuração, 1 repetição, 20 chamadas; serve para estimar o tempo de cada uma):
+
+   ```bash
+   for c in $(ls outputs/paper_protocol/pi/configs | grep -v DecisionTree); do
+     echo "== $c"; time uv run --package edge-bench python -m edge_bench.profile \
+       outputs/paper_protocol/pi/configs/$c --n-calls 20 --warmup 5 --json-out outputs/device/smoke_$c.jsonl
+   done
+   ```
+
+3. Criar o script da bateria (`medir <config> <n-calls> <repetições> <warmup> [rótulo]`; `BATCH` escolhe os tamanhos
+   de lote, por padrão `1 1024`). O script imprime no início o governor e o estado do desktop, para o log provar a
+   condição:
+
+   ```bash
+   cat > ~/mqtt-dos-edge/bateria_ref.sh <<'EOF'
+   cd ~/mqtt-dos-edge
+   echo "governor=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor) lightdm=$(systemctl is-active lightdm) inicio=$(date +%T)"
+   medir() {
+     r=${5:-$1}; sleep 30
+     echo "antes: $(date +%T) $(vcgencmd measure_temp) $(vcgencmd get_throttled)" | tee outputs/device/temp_ref_$r.txt
+     uv run --package edge-bench python -m edge_bench.profile outputs/paper_protocol/pi/configs/$1 \
+       --n-calls $2 --repeats $3 --warmup $4 --batch-sizes ${BATCH:-1 1024} \
+       --durations-dir outputs/device/durations_ref_$r \
+       --json-out outputs/device/profile_ref_$r.jsonl | tee outputs/device/profile_ref_$r.txt
+     echo "depois: $(date +%T) $(vcgencmd measure_temp) $(vcgencmd get_throttled)" | tee -a outputs/device/temp_ref_$r.txt
+   }
+   medir LowVariance__DecisionTree 2000 3 200 controle_inicio
+   medir LowVariance__LDA 2000 5 200
+   medir LowVariance__GaussianNB 2000 5 200
+   medir LowVariance__QDA 2000 5 200
+   medir LowVariance__GradientBoosting 2000 5 200
+   medir MutualInformation-k5__GradientBoosting 2000 5 200
+   medir MutualInformation-k8__GradientBoosting 2000 5 200
+   medir LowVariance__RandomForest 2000 5 200
+   medir MutualInformation-k5__RandomForest 2000 5 200
+   medir MutualInformation-k8__RandomForest 2000 5 200
+   BATCH=1 medir LowVariance__SVM 2000 5 200 LowVariance__SVM_B1
+   BATCH=1024 medir LowVariance__SVM 1000 5 20 LowVariance__SVM_B1024_a
+   sleep 300
+   BATCH=1024 medir LowVariance__SVM 1000 5 20 LowVariance__SVM_B1024_b
+   medir LowVariance__DecisionTree 2000 3 200 controle_fim
+   echo "fim=$(date +%T)"
+   EOF
+   ```
+
+4. Lançar e acompanhar (a bateria continua se o SSH cair; para voltar a ver, `tail -f` de novo):
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   nohup bash bateria_ref.sh > outputs/device/bateria_ref.log 2>&1 &
+   tail -f outputs/device/bateria_ref.log        # Ctrl+C sai do tail e não para a bateria
+   ```
+
+   A primeira linha do log deve ser `governor=performance lightdm=inactive`. O fim é a linha `fim=...`.
+
+5. Depois da linha `fim=`, devolver o padrão no `PI-1` e, no **PC**, copiar (sem `--delete`):
+
+   ```bash
+   echo ondemand | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+   sudo systemctl start lightdm
+   ```
+
+   ```bash
+   rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device /home/william/Projetos/mqtt-dos-edge/outputs/paper_protocol/
+   ```
+
+- **Se uma execução falhar ou estourar o timeout** (o profiler imprime o status e não grava o `.jsonl`): o log mostra
+  qual foi. O profiler recusa um `.jsonl` que já existe, então, para repetir só aquela, rode `medir` com um rótulo
+  novo (quinto argumento) em vez de relançar o script inteiro.
+- **Se parar a bateria:** `pkill -f bateria_ref.sh; pkill -f edge_bench.profile`.
+- **Limitações:** a ordem não é balanceada (o controle da árvore no início e no fim só mostra a deriva), e a
+  bateria dura mais de 2h num Pi sem ventoinha: a temperatura fica nos `temp_ref_*.txt` e no `environment_before/after`
+  de cada `.jsonl`. O B=1024 do SVM tem 1000 chamadas por repetição (o p99 de cada uma tem ~10 pontos; juntas, ~100) e
+  aquecimento de 20; ele não entra no SLA nem no Pareto. As outras configurações têm só 5 repetições. Exploratório, sem valor para o artigo.
+- **Memória do SVM:** o profiler lê a memória depois de todos os lotes da execução; os números de memória do SVM vêm
+  das execuções `LowVariance__SVM_B1024_a` e `_b` (o estado mais parecido com o das outras, que rodam B=1 e depois B=1024), e a
+  latência de B=1 vem da `LowVariance__SVM_B1`. Dividir não muda a latência de B=1, que na execução junta também é
+  medida primeiro, antes do B=1024.
+- **Execuções no Pi:** teste curto feito em 2026-11-12 (resultados acima). **Bateria feita em 2026-11-12, das 18:56 às
+  20:57 (2h01)**: 14 execuções, nenhuma falhou nem estourou o timeout; `throttled=0x0` e 1,8 GHz do começo ao fim; a
+  temperatura foi de 51 °C (início) a 75,4 °C (fim do SVM B=1024). Os dados estão em
+  `outputs/paper_protocol/device/` e os CSVs consolidados em `.../csv/ref_*.csv` (decisão 165).
+
+---
+
+## Planejados (ainda não existem)
+
+Previstos nos tickets 18 a 22, **sem código**. Quando forem escritos, passam para a seção "Scripts":
+`edge/scripts/platform_setup.sh`, `edge/scripts/run_cell.sh`, `edge/src/edge_bench/sampler.py` e `metrics.py`
+(ticket 18); `edge/src/edge_bench/validation.py` (19); `loadgen.py`, `matrix.py`, `stress.py` e
+`edge/scripts/run_matrix.sh` (20); `extract.py` (22).
+
+
