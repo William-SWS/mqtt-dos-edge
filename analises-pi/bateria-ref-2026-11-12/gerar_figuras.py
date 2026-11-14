@@ -144,6 +144,14 @@ def painel(ax, letra, texto=""):  ## Letra do painel, no canto superior esquerdo
     ax.text(0, 1.04, f"({letra}) {texto}".rstrip(), transform=ax.transAxes, fontsize=8.5, fontweight="bold")
 
 
+def texto_linhas(ax, linhas, cabecalho):  ## Coluna de números exatos, uma linha por categoria, alinhada ao gráfico vizinho (mesmo eixo y).
+    ax.set_xlim(0, 1)
+    for i, s in enumerate(linhas):
+        ax.text(0, i, s, ha="left", va="center", family="monospace", fontsize=6.4)
+    ax.set_title(cabecalho, loc="left", family="monospace", fontsize=6.4, fontweight="bold", pad=3)
+    ax.axis("off")
+
+
 def salvar(fig, nome):  ## Grava PDF (vetorial) e PNG (300 dpi) com fundo branco.
     for ext, kw in (("pdf", {}), ("png", {"dpi": 300})):
         fig.savefig(FIGURAS / f"{nome}.{ext}", **kw)
@@ -155,11 +163,13 @@ def marcador(forma, cor, rotulo):  ## Entrada de legenda para um ponto.
     return Line2D([], [], marker=forma, color=cor, ls="", ms=5, label=rotulo)
 
 
-def fig_latencia():  ## Figura 1: p50, p95 e p99 por configuração, em B = 1 e B = 1024.
+def fig_latencia():  ## Figura 1: p50, p95 e p99 por configuração, em B = 1 e B = 1024, com os valores exatos ao lado.
     ordem = sorted(CONFIGS, key=lambda c: num(AGG[(chave(c[0], 1), 1)], "p95_us"))
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=mm(180, 112), sharey=True, layout="constrained")
+    fig, axs = plt.subplots(2, 2, figsize=mm(235, 205), sharey="row", width_ratios=[1, 1.2], layout="constrained")
     marcas = {"p50": (AZUL, "o", -0.24), "p95": (VERMELHO, "s", 0.0), "p99": (VERDE, "^", 0.24)}
-    for ax, lote in ((ax1, 1), (ax2, 1024)):
+    cab = f"ms; [ ] = 95% CI (p95: bootstrap ∪ t-interval)\n{'p50':>7}{'p95':>8} {'95% CI':^17}{'p99':>8} {'95% CI':^17}"
+    for (ax, tx), lote in zip(axs, (1, 1024)):
+        linhas = []
         for i, (g, _) in enumerate(ordem):
             r = AGG[(chave(g, lote), lote)]
             lo95, hi95 = faixa_p95(chave(g, lote), lote)
@@ -167,11 +177,15 @@ def fig_latencia():  ## Figura 1: p50, p95 e p99 por configuração, em B = 1 e 
             ax.hlines(i + 0.24, num(r, "p99_ic_inf_us") / 1e3, num(r, "p99_ic_sup_us") / 1e3, color=VERDE, lw=1.4)
             for q, (cor, forma, desloc) in marcas.items():
                 ax.plot(num(r, f"{q}_us") / 1e3, i + desloc, forma, color=cor, ms=4, mec="white", mew=0.5)
-        eixo_y(ax, [n for _, n in ordem], mostrar=(ax is ax1))
+            p50, p95, p99 = (num(r, f"{q}_us") / 1e3 for q in ("p50", "p95", "p99"))
+            linhas.append(f"{p50:7.2f}{p95:8.2f} [{lo95 / 1e3:7.2f};{hi95 / 1e3:7.2f}]{p99:8.2f} "
+                          f"[{num(r, 'p99_ic_inf_us') / 1e3:7.2f};{num(r, 'p99_ic_sup_us') / 1e3:7.2f}]")
+        eixo_y(ax, [n for _, n in ordem])
         painel(ax, "a" if lote == 1 else "b", f"B = {lote}")
-    eixo_x(ax1, "Time per call (ms)", "log", (3, 40), [3, 5, 10, 20, 40])
-    eixo_x(ax2, "Time per call (ms)", "log", (4, 600), [5, 10, 50, 100, 500])
-    ax1.axvline(10, color=PRETO, lw=0.8, ls=(0, (4, 3)))
+        texto_linhas(tx, linhas, cab)
+    eixo_x(axs[0, 0], "Time per call (ms)", "log", (3, 40), [3, 5, 10, 20, 40])
+    eixo_x(axs[1, 0], "Time per call (ms)", "log", (4, 600), [5, 10, 50, 100, 500])
+    axs[0, 0].axvline(10, color=PRETO, lw=0.8, ls=(0, (4, 3)))
     legenda = [marcador(f, c, q) for q, (c, f, _) in marcas.items()]
     legenda.append(Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label="10 ms"))
     fig.legend(handles=legenda, loc="outside lower center", ncol=4, frameon=False)
@@ -191,9 +205,9 @@ def custos():  ## Custo fixo (a) e por registro (b) de cada modelo LowVariance, 
     return sorted(linhas, key=lambda x: x[1])
 
 
-def fig_custo():  ## Figura 2: custo fixo por chamada e custo por registro.
+def fig_custo():  ## Figura 2: custo fixo por chamada e custo por registro, com os valores exatos ao lado.
     linhas = custos()
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=mm(180, 62), sharey=True, layout="constrained")
+    fig, (ax1, ax2, tx) = plt.subplots(1, 3, figsize=mm(235, 70), sharey=True, width_ratios=[1, 1, 0.9], layout="constrained")
     y = np.arange(len(linhas))
     ax1.plot([x[1] / 1e3 for x in linhas], y, "o", color=AZUL, ms=5)
     ax2.plot([x[2] for x in linhas], y, "o", color=AZUL, ms=5)
@@ -203,10 +217,12 @@ def fig_custo():  ## Figura 2: custo fixo por chamada e custo por registro.
     eixo_x(ax2, "Cost per additional record (µs)", "log", (0.8, 600), [1, 10, 100])
     painel(ax1, "a")
     painel(ax2, "b")
+    texto_linhas(tx, [f"{x[1] / 1e3:9.2f}{x[2]:13.2f}{x[3]:16.0f}" for x in linhas],
+                 f"t(B) = a + b·B (fit to p50)\n{'a (ms)':>9}{'b (µs)':>13}{'records/s':>16}")
     salvar(fig, "fig2-custo")
 
 
-def fig_memoria():  ## Figura 3: ΔPSS (a) e memória total e pico (b).
+def fig_memoria():  ## Figura 3: ΔPSS (a) e memória total e pico (b), com os valores exatos ao lado.
     grupos = [("Tree", ["controle_inicio", "controle_fim"]), ("LDA", ["LowVariance__LDA"]),
               ("GaussianNB", ["LowVariance__GaussianNB"]), ("QDA", ["LowVariance__QDA"]),
               ("SVM, B = 1", ["LowVariance__SVM_B1"]),
@@ -224,7 +240,8 @@ def fig_memoria():  ## Figura 3: ΔPSS (a) e memória total e pico (b).
                        np.mean([num(r, "maxrss_MiB") for r in rs]), np.mean([num(r, "pss_modelo_nulo_MiB") for r in rs])))
     linhas.sort(key=lambda x: x[1])
     nulo = float(np.mean([x[4] for x in linhas]))
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=mm(180, 92), sharey=True, layout="constrained")
+    nulos = [num(r, "pss_modelo_nulo_MiB") for r in MEM]
+    fig, (ax1, ax2, tx) = plt.subplots(1, 3, figsize=mm(235, 95), sharey=True, width_ratios=[1, 1, 0.75], layout="constrained")
     y = np.arange(len(linhas))
     ax1.axvspan(-0.45, 0.45, color=CINZA, alpha=0.6, lw=0)
     ax1.barh(y, [x[1] for x in linhas], height=0.55, color=AZUL)
@@ -239,8 +256,11 @@ def fig_memoria():  ## Figura 3: ΔPSS (a) e memória total e pico (b).
     eixo_x(ax2, "Process memory (MiB)", None, (92, 136), [95, 105, 115, 125, 135])
     painel(ax1, "a")
     painel(ax2, "b")
-    legenda = [Patch(color=CINZA, alpha=0.6, label="Null-model variation"), marcador("o", AZUL, "PSS"),
-               marcador("s", VERMELHO, "Peak (maxrss)"), Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label="Null model")]
+    texto_linhas(tx, [f"{x[1]:8.2f}{x[2]:9.1f}{x[3]:9.1f}" for x in linhas],
+                 f"MiB; mean over repetitions\n{'ΔPSS':>8}{'PSS':>9}{'peak':>9}")
+    legenda = [Patch(color=CINZA, alpha=0.6, label=f"Null-model variation (PSS range {min(nulos):.1f}–{max(nulos):.1f} MiB)"),
+               marcador("o", AZUL, "PSS"), marcador("s", VERMELHO, "Peak (maxrss)"),
+               Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label=f"Null model (mean PSS {nulo:.1f} MiB)")]
     fig.legend(handles=legenda, loc="outside lower center", ncol=4, frameon=False)
     salvar(fig, "fig3-memoria")
 
@@ -262,15 +282,20 @@ def grupo_execucao(rotulo):  ## Rótulo e cor do grupo de uma execução, para a
     return "LDA, GaussianNB, QDA", AZUL, "v"
 
 
-def fig_temperatura():  ## Figura 4: temperatura ao longo da bateria (a) e deriva dos controles da árvore (b).
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=mm(180, 112), height_ratios=[2.2, 1], layout="constrained")
+def fig_temperatura():  ## Figura 4: temperatura ao longo da bateria (a, com início e fim de cada execução) e deriva dos controles da árvore (b).
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=mm(310, 130), height_ratios=[2.2, 1], layout="constrained")
     vistos = {}
-    for rot, r in EXEC.items():
+    for k, (rot, r) in enumerate(sorted(EXEC.items(), key=lambda kv: hora(kv[1]["hora_antes"]))):
         nome, cor, forma = grupo_execucao(rot)
         vistos[nome] = (cor, forma)
         x0, x1 = hora(r["hora_antes"]), hora(r["hora_depois"])
-        ax1.plot([x0, x1], [num(r, "temp_antes_C"), num(r, "temp_depois_C")], color=cor, lw=1.6, marker=forma,
-                 ms=3.5, markevery=[1], solid_capstyle="round")
+        t0, t1 = num(r, "temp_antes_C"), num(r, "temp_depois_C")
+        ax1.plot([x0, x1], [t0, t1], color=cor, lw=1.6, marker=forma, ms=3.5, markevery=[1], solid_capstyle="round")
+        if k == len(EXEC) - 1:
+            ax1.annotate(f"{t1:.1f}", (x1, t1), xytext=(6, 0), textcoords="offset points", ha="left", va="center", fontsize=6)
+        else:
+            ax1.annotate(f"{t1:.1f}", (x1, t1), xytext=(0, 4 + 7 * (k % 2)), textcoords="offset points", ha="center", fontsize=6)
+        ax1.annotate(f"{t0:.1f}", (x0, t0), xytext=(-4, -1 - 7 * (k % 2)), textcoords="offset points", ha="right", va="center", fontsize=6)
     ax1.axhline(80, color=PRETO, lw=0.8, ls=(0, (4, 3)))
     ax1.set_xlim(18.8, 21.1)
     ax1.set_ylim(45, 85)
@@ -285,10 +310,12 @@ def fig_temperatura():  ## Figura 4: temperatura ao longo da bateria (a) e deriv
         for q in ("p50", "p95"):
             a = num(AGG[("controle_inicio", lote)], f"{q}_us")
             b = num(AGG[("controle_fim", lote)], f"{q}_us")
-            itens.append((f"{q}, B = {lote}", (b / a - 1) * 100))
+            itens.append((f"{q}, B = {lote}", (b / a - 1) * 100, a / 1e3, b / 1e3))
     ax2.barh(range(4), [i[1] for i in itens], height=0.55, color=AZUL)
+    for k, i in enumerate(itens):
+        ax2.text(i[1] + 0.04, k, f"+{i[1]:.2f}%  ({i[2]:.3f} → {i[3]:.3f} ms)", va="center", fontsize=7)
     eixo_y(ax2, [i[0] for i in itens])
-    eixo_x(ax2, "Latency change, start to end of run (%)", None, (0, 3), [0, 0.5, 1, 1.5, 2, 2.5, 3])
+    eixo_x(ax2, "Latency change, start to end of run (%)", None, (0, 3.6), [0, 0.5, 1, 1.5, 2, 2.5, 3])
     painel(ax2, "b")
     legenda = [marcador(f, c, n) for n, (c, f) in vistos.items()]
     legenda.append(Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label="80 °C"))
@@ -296,25 +323,68 @@ def fig_temperatura():  ## Figura 4: temperatura ao longo da bateria (a) e deriv
     salvar(fig, "fig4-temperatura")
 
 
-def fig_autocorrelacao():  ## Figura 5: autocorrelação de lag 1 por configuração e lote.
+def nome_execucao(rotulo):  ## Nome legível de uma execução, para os rótulos do eixo y.
+    fixos = {"controle_inicio": "Tree (start)", "controle_fim": "Tree (end)", "LowVariance__SVM_B1": "SVM, B = 1",
+             "LowVariance__SVM_B1024_a": "SVM, B = 1024 (a)", "LowVariance__SVM_B1024_b": "SVM, B = 1024 (b)"}
+    if rotulo in fixos:
+        return fixos[rotulo]
+    seletor, modelo = rotulo.split("__")
+    return modelo if seletor == "LowVariance" else f"{modelo}, k = {seletor.split('-k')[1]}"
+
+
+def fig_temperatura_valores():  ## Figura 8 (complementar à 4): hora e temperatura exatas do início e do fim de cada execução.
+    ordem = sorted(EXEC.items(), key=lambda kv: hora(kv[1]["hora_antes"]))
+    fig, ax = plt.subplots(figsize=mm(180, 100), layout="constrained")
+    vistos = {}
+    for i, (rot, r) in enumerate(ordem):
+        nome, cor, forma = grupo_execucao(rot)
+        vistos[nome] = (cor, forma)
+        x0, x1 = hora(r["hora_antes"]), hora(r["hora_depois"])
+        ax.hlines(i, x0, x1, color=cor, lw=3.2, capstyle="round")
+        ax.plot(x0, i, "o", color="white", mec=cor, mew=1.1, ms=4.5)
+        ax.plot(x1, i, forma, color=cor, ms=4.5, mec="white", mew=0.4)
+        ax.text(x0 - 0.025, i, f"{r['hora_antes']}  {num(r, 'temp_antes_C'):.1f} °C", ha="right", va="center", fontsize=6.8)
+        ax.text(x1 + 0.025, i, f"{num(r, 'temp_depois_C'):.1f} °C  {r['hora_depois']}", ha="left", va="center", fontsize=6.8)
+    eixo_y(ax, [nome_execucao(rot) for rot, _ in ordem])
+    ax.set_xlim(18.2, 21.7)
+    ax.xaxis.set_major_locator(FixedLocator([19, 19.5, 20, 20.5, 21, 21.5]))
+    ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{int(v)}:{int(round((v % 1) * 60)):02d}"))
+    ax.set_xlabel("Time of day")
+    ax.grid(axis="x", color="#E6E6E6", lw=0.4)
+    ax.set_axisbelow(True)
+    legenda = [marcador(f, c, n) for n, (c, f) in vistos.items()]
+    legenda.append(Line2D([], [], marker="o", color="white", mec=PRETO, mew=1.1, ls="", ms=4.5, label="Start of run"))
+    fig.legend(handles=legenda, loc="outside lower center", ncol=3, frameon=False)
+    salvar(fig, "fig8-temperatura-valores")
+
+
+def fig_autocorrelacao():  ## Figura 5: autocorrelação de lag 1 por configuração e lote, com os valores exatos ao lado.
     ordem = sorted(CONFIGS, key=lambda c: -num(AGG[(chave(c[0], 1), 1)], "autocorrelacao_lag1_media"))
-    fig, ax = plt.subplots(figsize=mm(120, 88), layout="constrained")
+    fig, (ax, tx) = plt.subplots(1, 2, figsize=mm(170, 90), sharey=True, width_ratios=[1, 0.55], layout="constrained")
+    linhas = []
     for i, (g, _) in enumerate(ordem):
+        v = []
         for lote, cor, forma, d in ((1, AZUL, "o", -0.14), (1024, VERMELHO, "s", 0.14)):
-            ax.plot(num(AGG[(chave(g, lote), lote)], "autocorrelacao_lag1_media"), i + d, forma, color=cor, ms=4.5,
-                    mec="white", mew=0.5)
+            x = num(AGG[(chave(g, lote), lote)], "autocorrelacao_lag1_media")
+            v.append(x)
+            ax.plot(x, i + d, forma, color=cor, ms=4.5, mec="white", mew=0.5)
+        linhas.append(f"{v[0]:7.3f}{v[1]:9.3f}")
     eixo_y(ax, [n for _, n in ordem])
     eixo_x(ax, "Lag-1 autocorrelation", None, (0, 0.7), [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
+    texto_linhas(tx, linhas, f"mean over repetitions\n{'B = 1':>7}{'B = 1024':>9}")
     fig.legend(handles=[marcador("o", AZUL, "B = 1"), marcador("s", VERMELHO, "B = 1024")],
                loc="outside lower center", ncol=2, frameon=False)
     salvar(fig, "fig5-autocorrelacao")
 
 
-def fig_svm_repeticoes():  ## Figura 6: as 10 repetições do SVM em B = 1024, nas duas metades.
+def fig_svm_repeticoes():  ## Figura 6: as 10 repetições do SVM em B = 1024, nas duas metades, com a tabela dos valores.
     x = np.arange(1, 11)
-    fig, ax = plt.subplots(figsize=mm(120, 72), layout="constrained")
+    fig, (ax, at) = plt.subplots(2, 1, figsize=mm(160, 105), height_ratios=[2.3, 1], layout="constrained")
+    valores = []
     for q, cor, forma in (("p50", AZUL, "o"), ("p95", VERMELHO, "s"), ("p99", VERDE, "^")):
-        ax.plot(x, np.array(valores_por_repeticao("SVM_B1024", 1024, f"{q}_us")) / 1e3, color=cor, marker=forma, ms=4)
+        v = np.array(valores_por_repeticao("SVM_B1024", 1024, f"{q}_us")) / 1e3
+        valores.append(v)
+        ax.plot(x, v, color=cor, marker=forma, ms=4)
     ax.axvline(5.5, color=PRETO, lw=0.8, ls=(0, (4, 3)))
     ax.set_xticks(x)
     ax.set_xlim(0.6, 10.4)
@@ -323,8 +393,14 @@ def fig_svm_repeticoes():  ## Figura 6: as 10 repetições do SVM em B = 1024, n
     ax.set_ylabel("Time per call (ms)")
     ax.yaxis.set_major_formatter(FuncFormatter(fmt_eixo))
     ax.grid(axis="y", color="#E6E6E6", lw=0.4)
+    at.axis("off")
+    tab = at.table(cellText=[[f"{v:.2f}" for v in linha] for linha in valores], rowLabels=["p50 (ms)", "p95 (ms)", "p99 (ms)"],
+                   colLabels=[f"rep. {k}" for k in x], loc="center", cellLoc="center")
+    tab.auto_set_font_size(False)
+    tab.set_fontsize(7)
+    tab.scale(1, 1.5)
     legenda = [marcador("o", AZUL, "p50"), marcador("s", VERMELHO, "p95"), marcador("^", VERDE, "p99"),
-               Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label="5-min rest")]
+               Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label="5-min rest (a: 1–5, b: 6–10)")]
     fig.legend(handles=legenda, loc="outside lower center", ncol=4, frameon=False)
     salvar(fig, "fig6-svm-repeticoes")
 
@@ -340,22 +416,23 @@ def razoes():  ## Razão IC-t ÷ IC bootstrap (meias-larguras) de p95 e p99, por
     return sorted(linhas, key=lambda x: x[1])
 
 
-def fig_qualidade_ic():  ## Figura 7: o IC bootstrap do p95 comparado ao IC-t das repetições.
+def fig_qualidade_ic():  ## Figura 7: o IC bootstrap do p95 comparado ao IC-t das repetições, com os valores exatos ao lado.
     linhas = razoes()
-    fig, ax = plt.subplots(figsize=mm(130, 150), layout="constrained")
+    fig, (ax, tx) = plt.subplots(1, 2, figsize=mm(170, 150), sharey=True, width_ratios=[1, 0.4], layout="constrained")
     for i, (_, r95, r99) in enumerate(linhas):
         ax.plot(r95, i - 0.14, "o", color=AZUL, ms=4, mec="white", mew=0.5)
         ax.plot(r99, i + 0.14, "s", color=VERMELHO, ms=4, mec="white", mew=0.5)
     ax.axvline(1, color=PRETO, lw=0.8, ls=(0, (4, 3)))
     eixo_y(ax, [x[0] for x in linhas])
     eixo_x(ax, "Half-width ratio (t-interval ÷ bootstrap)", None, (0, 2.4), [0, 0.5, 1, 1.5, 2])
+    texto_linhas(tx, [f"{r95:7.2f}{r99:7.2f}" for _, r95, r99 in linhas], f"ratio\n{'p95':>7}{'p99':>7}")
     legenda = [marcador("o", AZUL, "p95"), marcador("s", VERMELHO, "p99"),
                Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label="Ratio = 1")]
     fig.legend(handles=legenda, loc="outside lower center", ncol=3, frameon=False)
     salvar(fig, "fig7-qualidade-ic")
 
 
-def tabelas():  ## Valores numéricos das figuras, em Markdown (as figuras não trazem rótulos de valor).
+def tabelas():  ## Valores numéricos das figuras, em Markdown (as mesmas cifras estão escritas nas figuras).
     ordem = sorted(CONFIGS, key=lambda c: num(AGG[(chave(c[0], 1), 1)], "p95_us"))
     ms = lambda x: pt(x / 1e3, 2)
     sai = ["# Valores das figuras\n", "Tempos em ms, memória em MiB. IC de 95%: no p95, a união do IC bootstrap e do IC-t das "
@@ -408,6 +485,7 @@ fig_latencia()
 fig_custo()
 fig_memoria()
 fig_temperatura()
+fig_temperatura_valores()
 fig_autocorrelacao()
 fig_svm_repeticoes()
 fig_qualidade_ic()

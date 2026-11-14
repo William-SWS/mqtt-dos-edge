@@ -4,9 +4,10 @@ Latência de inferência e memória de 11 configurações (modelo × seletor de 
 ventoinha, na condição de referência: **desktop desligado e governor `performance` (1,8 GHz)**. As medições são
 **exploratórias**: nenhum número daqui é resultado final.
 
-As figuras não têm título, anotação nem rótulo de valor, e o **texto dentro delas está em inglês** (eixos, legendas
-curtas e nomes das configurações, com ponto decimal). As legendas completas estão abaixo, em português e em inglês, e os
-valores estão em [tabelas.md](tabelas.md), em português.
+As figuras não têm título e o **texto dentro delas está em inglês** (eixos, legendas curtas e nomes das configurações, com
+ponto decimal). **Os valores exatos estão escritos nas próprias figuras** (decisão 177): colunas de números ao lado de
+cada gráfico, tabelas sob os gráficos e rótulos nos pontos; as barras de IC continuam desenhadas. As legendas completas
+estão abaixo, em português e em inglês, e os mesmos valores estão em [tabelas.md](tabelas.md), em português.
 
 ## Como ler
 
@@ -118,6 +119,37 @@ than the t-interval. For p95 the ratio reaches 2.1 (3 repetitions) and lies betw
 the bootstrap underestimates the uncertainty with few processes; for p99 the opposite holds (the bootstrap is wider,
 because slow calls cluster).
 
+## Figura complementar 8: hora e temperatura exatas de cada execução
+
+A **figura 8** (`figuras/fig8-temperatura-valores.png`) mostra, para cada execução
+e em ordem cronológica, a hora e a temperatura do **início** (círculo vazio) e do **fim** (marcador cheio). É uma figura
+complementar, que reúne todas as horas e temperaturas exatas (a figura 4 traz os rótulos de temperatura dos pontos e a
+variação da árvore). Os valores estão na tabela abaixo. A
+temperatura é lida pelo `vcgencmd` só antes e depois de cada execução, nunca durante.
+
+**Figure 8. Exact start and end time and temperature of each run**, in chronological order. Open circle: start of the
+run; filled marker: end. Supplementary to Figure 4, with value labels on purpose. Temperature is read only before and
+after each run.
+
+| Execução | Início | Temperatura no início (°C) | Fim | Temperatura no fim (°C) | Subida (°C) | Duração (min) | `throttled` |
+|---|---|---|---|---|---|---|---|
+| Árvore (início) | 18:56:11 | 51,1 | 18:57:35 | 55,0 | 3,9 | 1,4 | 0x0 → 0x0 |
+| LDA | 18:58:06 | 53,0 | 19:00:30 | 57,9 | 4,9 | 2,4 | 0x0 → 0x0 |
+| GaussianNB | 19:01:00 | 55,0 | 19:04:12 | 59,9 | 4,9 | 3,2 | 0x0 → 0x0 |
+| QDA | 19:04:42 | 56,4 | 19:08:08 | 60,8 | 4,4 | 3,4 | 0x0 → 0x0 |
+| GradientBoosting | 19:08:38 | 56,4 | 19:11:31 | 60,8 | 4,4 | 2,9 | 0x0 → 0x0 |
+| GradientBoosting, k = 5 | 19:12:01 | 56,0 | 19:14:45 | 60,8 | 4,8 | 2,7 | 0x0 → 0x0 |
+| GradientBoosting, k = 8 | 19:15:15 | 57,4 | 19:18:04 | 60,3 | 2,9 | 2,8 | 0x0 → 0x0 |
+| RandomForest | 19:18:34 | 57,9 | 19:29:25 | 63,7 | 5,8 | 10,8 | 0x0 → 0x0 |
+| RandomForest, k = 5 | 19:29:55 | 60,8 | 19:40:33 | 66,2 | 5,4 | 10,6 | 0x0 → 0x0 |
+| RandomForest, k = 8 | 19:41:03 | 61,8 | 19:51:51 | 67,2 | 5,4 | 10,8 | 0x0 → 0x0 |
+| SVM, B = 1 | 19:52:21 | 64,7 | 19:54:02 | 66,7 | 2,0 | 1,7 | 0x0 → 0x0 |
+| SVM, B = 1024 (a) | 19:54:32 | 63,7 | 20:22:18 | 74,0 | 10,3 | 27,8 | 0x0 → 0x0 |
+| SVM, B = 1024 (b) | 20:27:48 | 63,7 | 20:55:35 | 75,4 | 11,7 | 27,8 | 0x0 → 0x0 |
+| Árvore (fim) | 20:56:05 | 71,5 | 20:57:30 | 72,0 | 0,5 | 1,4 | 0x0 → 0x0 |
+
+Maior subida numa execução: SVM com B = 1024 (+10,3 e +11,7 °C); nenhuma execução chegou a 80 °C.
+
 ## Limites
 
 - Exploratório, de **um Pi**, um boot e um ambiente (pseudorreplicação): os intervalos cobrem a variação entre
@@ -129,8 +161,8 @@ because slow calls cluster).
 
 ## Arquivos
 
-- `figuras/fig1-latencia` a `fig7-qualidade-ic`, em `.png` (300 dpi, fundo branco). O script também grava `.pdf` (vetorial, fontes embutidas), mas os PDFs **não são versionados** (`*.pdf` está no `.gitignore`): rode o script para tê-los.
-  Largura de 180 mm (duas colunas) nas figuras de dois painéis; 120 a 130 mm nas demais. Texto em inglês; fonte Arial (ou Liberation Sans /
+- `figuras/fig1-latencia` a `fig7-qualidade-ic` e a complementar `fig8-temperatura-valores`, em `.png` (300 dpi, fundo branco). O script também grava `.pdf` (vetorial, fontes embutidas), mas os PDFs **não são versionados** (`*.pdf` está no `.gitignore`): rode o script para tê-los.
+  Larguras de 160 a 310 mm, para caber as colunas de números (as figuras deixaram de seguir a largura de periódico). Texto em inglês; fonte Arial (ou Liberation Sans /
   DejaVu Sans, se faltar). Paleta Okabe-Ito, com forma de marcador própria em cada série. O periódico ainda não foi
   escolhido: largura, fonte e formato devem ser conferidos nas instruções dele antes do envio.
 - `tabelas.md`: os valores numéricos de todas as figuras.
