@@ -616,13 +616,83 @@ desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais d
   de 52,1 °C (início) a 68,6 °C (maior leitura final, `vcgencmd` antes e depois de cada execução). Os dados estão em `outputs/paper_protocol/device/sla_http/` e os CSVs agregados em
   `analises-pi/sla-http-2026-11-12/dados/` (gerados por `gerar_dados.py`; decisão 173).
 
+### 10. Instrumentação de recursos e controle da plataforma (`platform_setup.sh`, `run_cell.sh`, `sampler`)
+
+Roda uma célula de medição com o worker num **escopo do systemd** (memória contada), o **amostrador** num processo à
+parte, fora desse escopo, e a plataforma fixada (governor `performance`, IRQs de rede fora do núcleo do worker,
+desktop desligado), com o estado de antes guardado para devolver. Código do ticket 18 (decisão 178). **Rodou no rasp
+em 2026-11-14** (veja "Execuções no rasp").
+
+- **Pré-requisitos no rasp** (o amostrador **recusa** rodar sem o primeiro):
+  - controlador `memory` do cgroup v2 ativo e delegado ao usuário. No Raspberry Pi OS ele vem desligado:
+    `cgroup_enable=memory cgroup_memory=1` no `/boot/firmware/cmdline.txt` e reinício. Confira com:
+
+    ```bash
+    systemd-run --user --scope --quiet -p MemoryAccounting=yes bash -c \
+      'd=/sys/fs/cgroup$(sed "s/^0:://" /proc/self/cgroup); cat $d/cgroup.controllers; ls $d/memory.peak $d/cpu.pressure'
+    ```
+
+    Esperado: `memory` na lista e `memory.peak` presente. `cpu.pressure` só existe com o PSI ligado; sem ele os
+    campos `*_cpu_psi_some_us` saem vazios, e a medição segue;
+  - kernel 6.12 ou mais para **zerar** o `memory.peak` (`peak_resettable` no cabeçalho do log). Abaixo disso cada
+    medição pede um escopo novo, e o `run_cell.sh` já cria um por célula;
+  - `curl` (o script confere o `/health` e o `/meta` com ele).
+- **Comandos** (terminal `PI-1`, em `~/mqtt-dos-edge`):
+
+  ```bash
+  edge/scripts/platform_setup.sh status    # só lê: governor de cada núcleo, afinidade dos IRQs de rede, lightdm
+  edge/scripts/platform_setup.sh apply     # performance, IRQs para o núcleo 0, desktop desligado; guarda o estado de antes
+  edge/scripts/run_cell.sh LowVariance__DecisionTree -- \
+    taskset -c 3 uv run --package edge-bench python analises-pi/sla-http-2026-11-12/cliente_http.py \
+      --port 8768 --bundle outputs/paper_protocol/pi/bundle --model LowVariance__DecisionTree \
+      --out outputs/device/celula_teste --rep 1 --n-calls 200 --warmup 20
+  edge/scripts/platform_setup.sh restore   # devolve o governor, os IRQs e o lightdm como estavam
+  ```
+
+  Variáveis do `platform_setup.sh`: `WORKER_CORE` (2), `IRQ_CORES` (0), `STOP_DESKTOP` (1; 0 deixa o lightdm),
+  `STATE` (`outputs/device/platform_before.txt`) e `DRY_RUN` (qualquer valor: imprime os comandos de escrita em vez de
+  rodá-los; ele ainda grava o `STATE`, então use um `STATE` de teste). Ele recusa `apply` se o `STATE` já existe
+  (senão guardaria o estado já alterado) e recusa `IRQ_CORES` que inclua o núcleo do worker. Variáveis do
+  `run_cell.sh`: `EDGE_BUNDLE`, `OUT`, `PORT` (8768), `WORKER_CORE` (2), `SAMPLER_CORE` (1), `STRESS_CORES` (só
+  conferida: worker, amostrador e estressores precisam de núcleos distintos) e `INTERVAL` (1 s).
+- **O que o `run_cell.sh` faz:** sobe `uvicorn --workers 1` com `taskset` dentro de `systemd-run --user --scope -p
+  MemoryAccounting=yes` e com `*_NUM_THREADS=1`; espera o `/health`; salva o `/meta` em `run_meta.json` e **aborta** se
+  ele mostrar mais de 1 thread; acha o pid do worker; sobe o amostrador (`python -m edge_bench.sampler`) no núcleo
+  dele e confere que ele não morreu; roda o comando do cliente; derruba o worker e o amostrador. A saída do script é o
+  código de saída do cliente.
+- **Saídas** (em `outputs/device/cells/<modelo>_<hora>/`, ou em `OUT`): `resources.ndjson` (uma linha `meta` com o
+  cgroup, o kernel, o governor e os IRQs; uma linha `sample` por intervalo, com o cgroup do worker, as faltas de página,
+  o PSS, a temperatura, a frequência, o `throttled` e a maior ocupação de um núcleo; uma linha `end` com o motivo),
+  `run_meta.json`, `server.log` e `sampler.log`. **Cada campo está em `edge/metrics_dictionary.csv`**, e um teste falha
+  se algum campo gravado não estiver lá. O campo `tick` é o índice do intervalo: um salto indica amostras perdidas
+  (a regra de descarte do estresse usa isso).
+- **O que NÃO cobre:** os estressores e a matriz de carga (ticket 20); a validação do protocolo (V1 a V5, ticket 19);
+  o `cg_nr_throttled` fica vazio quando o controlador `cpu` não está delegado ao usuário, como no escopo de usuário
+  padrão. Os IRQs só são movidos se o nome do dispositivo em `/proc/interrupts` for `eth*`, `en*` ou `wl*`; com o Wi-Fi
+  do rasp a lista pode vir vazia, e `status` mostra isso.
+- **Execuções no PC (teste, sem valor):** 2026-11-14, DecisionTree, um cliente de brinquedo (`sleep 4`): o escopo foi
+  criado, o worker subiu com 3 bibliotecas de BLAS em 1 thread, o amostrador gravou 13 amostras e terminou com
+  `worker_exited`, e nenhum processo sobrou. `platform_setup.sh` só foi rodado com `status` e `DRY_RUN`.
+- **Execuções no rasp:** 2026-11-14, 17:04, DecisionTree com o `cliente_http.py` (200 chamadas, 20 de aquecimento).
+  - **Pré-requisitos:** o rasp já tinha o controlador `memory` (`cgroup.controllers` do escopo: `memory pids`), o
+    `memory.peak` e o `cpu.pressure`; o **PSI estava ligado** (`/proc/pressure` com `cpu`, `io` e `memory`; kernel
+    `6.18.60+rpt-rpi-v8`, então `peak_resettable` é verdadeiro).
+  - **`platform_setup.sh`:** `apply` passou os 4 núcleos de `ondemand` para `performance`, moveu os IRQs 29 e 30 de
+    `0-3` para o núcleo 0 e desligou o `lightdm`; `restore` devolveu os três.
+  - **`run_cell.sh`:** o worker subiu no núcleo 2, o cliente (núcleo 3) saiu com 0 e o `throttled` ficou em `0x0`
+    (temperatura de 55,0 a 58,4 °C). `resources.ndjson` com 35 linhas: 1 `meta`, 33 amostras (`tick` de 0 a 32, sem
+    buracos) e 1 `end` com `worker_exited`. Na última amostra: `cg_anon_b` 117 MiB, `cg_peak_b` 118 MiB,
+    `proc_pss_b` 144 MiB, `proc_majflt` 0, `cg_cpu_psi_some_us` 2,2 s, `freq_khz` 1,8 GHz, `cpu_core_util_max_pct`
+    100 (o núcleo do worker); `cg_file_b` 0 e `cg_nr_throttled` vazio (sem o controlador `cpu` delegado).
+  - Os números do cliente nesta execução (por exemplo `/predict` p50 6,82 ms) vieram de uma célula de teste com 200
+    chamadas e não entram em nenhuma tabela.
+
 ---
 
 ## Planejados (ainda não existem)
 
-Previstos nos tickets 18 a 22, **sem código**. Quando forem escritos, passam para a seção "Scripts":
-`edge/scripts/platform_setup.sh`, `edge/scripts/run_cell.sh`, `edge/src/edge_bench/sampler.py` e `metrics.py`
-(ticket 18); `edge/src/edge_bench/validation.py` (19); `loadgen.py`, `matrix.py`, `stress.py` e
+Previstos nos tickets 19 a 22, **sem código**. Quando forem escritos, passam para a seção "Scripts":
+`edge/src/edge_bench/validation.py` (19); `loadgen.py`, `matrix.py`, `stress.py` e
 `edge/scripts/run_matrix.sh` (20); `extract.py` (22).
 
 

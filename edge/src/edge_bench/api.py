@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import re
 import time
 from typing import Annotated
 
@@ -16,12 +15,12 @@ from sklearn.pipeline import Pipeline
 from threadpoolctl import threadpool_info
 
 from edge_bench.bundle import manifest_digest, verify_bundle
+from edge_bench.metrics import read_governor, read_irq_affinity
 from edge_bench.model import load_pipeline, make_predict, read_manifest
 from edge_bench.profile import find_n_support
 
 OCTET_STREAM = "application/octet-stream"
 CHECKED_VERSIONS = {"scikit-learn": sklearn.__version__, "numpy": np.__version__}
-NETWORK_DEVICE = re.compile(r"^(eth|en|wl)\w*$")
 CACHE_LINE = 64
 CANARY_MIB = 16
 
@@ -52,32 +51,6 @@ async def read_body(  ## Lê o corpo da requisição; é a única parte assíncr
 
 class StartupError(RuntimeError):  ## O motivo pelo qual o serviço se recusa a subir.
     pass
-
-
-def read_governor(  ## O governor de cada CPU, lido do sysfs; vazio se a máquina não expõe o cpufreq.
-    sys_root: Path = Path("/sys"),
-) -> dict[str, str]:
-    files = sorted((sys_root / "devices/system/cpu").glob("cpu[0-9]*/cpufreq/scaling_governor"))
-    return {file.parts[-3]: file.read_text().strip() for file in files}
-
-
-def read_irq_affinity(  ## A afinidade (lista de CPUs) de cada IRQ das placas de rede, lida do /proc.
-    proc_root: Path = Path("/proc"),
-) -> dict[str, dict[str, str | None]]:
-    try:
-        lines = (proc_root / "interrupts").read_text().splitlines()[1:]
-    except OSError:
-        return {}
-    affinity: dict[str, dict[str, str | None]] = {}
-    for line in lines:
-        fields = line.split()
-        irq = fields[0].rstrip(":") if fields else ""
-        if irq.isdigit() and NETWORK_DEVICE.match(fields[-1]):
-            file = proc_root / "irq" / irq / "smp_affinity_list"
-            affinity.setdefault(fields[-1], {})[irq] = (
-                file.read_text().strip() if file.exists() else None
-            )
-    return affinity
 
 
 def check_startup(  ## Confere hashes, versões, colunas e predições; só devolve o modelo se tudo bater.
