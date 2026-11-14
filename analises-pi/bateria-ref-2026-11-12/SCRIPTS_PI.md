@@ -609,9 +609,12 @@ desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais d
   `REP_LIST=<N> MODELS=<modelo> nohup bash analises-pi/sla-http-2026-11-12/sla_http.sh >> outputs/device/sla_http.log 2>&1 &`
   (a repetição e o modelo vêm do log).
 - **Se parar a bateria:** `pkill -f sla_http.sh; pkill -f cliente_http.py; pkill -f 'uvicorn --factory edge_bench.api'`.
-- **Execuções no Pi:** nenhuma ainda. O cliente e o script foram testados na máquina de desenvolvimento (2 modelos, 2
-  repetições, 50 chamadas): rodaram sem erro, a conferência do `/meta` e das predições passou, e o servidor foi
-  derrubado ao fim de cada execução. Os números desse teste (PC, sem valor) não vão para nenhuma tabela.
+- **Execuções no Pi:** antes, o cliente e o script foram testados na máquina de desenvolvimento (2 modelos, 2
+  repetições, 50 chamadas); esses números (PC, sem valor) não vão para nenhuma tabela. **Bateria feita em 2026-11-13,
+  das 18:28 às 19:31 (63 min; a estimativa era 75)**: 35 execuções (7 modelos × 5 rodadas), nenhuma falhou,
+  `throttled=0x0` nas 70 leituras, governor `performance` e 1,8 GHz em todas, 1 thread conferida no `/meta`, temperatura
+  de 52,1 °C (início) a 68,6 °C (maior leitura final, `vcgencmd` antes e depois de cada execução). Os dados estão em `outputs/paper_protocol/device/sla_http/` e os CSVs agregados em
+  `analises-pi/sla-http-2026-11-12/dados/` (gerados por `gerar_dados.py`; decisão 173).
 
 ---
 
