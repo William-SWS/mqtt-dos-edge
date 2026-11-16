@@ -185,9 +185,7 @@ def fig_latencia():  ## Figura 1: p50, p95 e p99 por configuração, em B = 1 e 
         texto_linhas(tx, linhas, cab)
     eixo_x(axs[0, 0], "Time per call (ms)", "log", (3, 40), [3, 5, 10, 20, 40])
     eixo_x(axs[1, 0], "Time per call (ms)", "log", (4, 600), [5, 10, 50, 100, 500])
-    axs[0, 0].axvline(10, color=PRETO, lw=0.8, ls=(0, (4, 3)))
     legenda = [marcador(f, c, q) for q, (c, f, _) in marcas.items()]
-    legenda.append(Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label="10 ms"))
     fig.legend(handles=legenda, loc="outside lower center", ncol=4, frameon=False)
     salvar(fig, "fig1-latencia")
 

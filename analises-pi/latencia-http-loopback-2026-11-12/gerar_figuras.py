@@ -1,4 +1,4 @@
-## Gera as figuras e o `tabelas.md` do SLA via HTTP a partir dos CSVs agregados em `dados/`.
+## Gera as figuras e o `tabelas.md` da latência via HTTP em loopback a partir dos CSVs agregados em `dados/`.
 
 import csv
 from pathlib import Path
@@ -19,7 +19,6 @@ FIGURAS.mkdir(exist_ok=True)
 ## Paleta Okabe-Ito (segura para daltonismo); cada série também tem forma de marcador própria.
 AZUL, VERMELHO, VERDE, LARANJA, ROSA, CELESTE, PRETO, CINZA = (
     "#0072B2", "#D55E00", "#009E73", "#E69F00", "#CC79A7", "#56B4E9", "#000000", "#BBBBBB")
-SLA_MS = 10.0
 
 plt.rcParams.update({
     "figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
@@ -48,11 +47,11 @@ def mm(largura, altura):  ## Tamanho da figura em polegadas, a partir de milíme
     return (largura / 25.4, altura / 25.4)
 
 
-LAT = {(r["modelo"], r["endpoint"]): {k: v for k, v in r.items()} for r in ler("sla_latencias_agregado_ic.csv")}
-DEC = {r["modelo"]: r for r in ler("sla_decomposicao.csv")}
-REP = {(r["modelo"], r["endpoint"]): [float(r[f"rep{i}"]) for i in range(1, 6)] for r in ler("sla_p95_por_repeticao.csv")}
-CANARIOS = ler("sla_canarios.csv")
-EXEC = ler("sla_execucoes.csv")
+LAT = {(r["modelo"], r["endpoint"]): {k: v for k, v in r.items()} for r in ler("http_latencias_agregado_ic.csv")}
+DEC = {r["modelo"]: r for r in ler("http_decomposicao.csv")}
+REP = {(r["modelo"], r["endpoint"]): [float(r[f"rep{i}"]) for i in range(1, 6)] for r in ler("http_p95_por_repeticao.csv")}
+CANARIOS = ler("http_canarios.csv")
+EXEC = ler("http_execucoes.csv")
 ORDEM = sorted({m for m, _ in LAT}, key=lambda m: float(LAT[m, "predict"]["p95_ms"]))
 MARCAS = dict(zip(ORDEM, "os^DvPX"))
 CORES = dict(zip(ORDEM, [AZUL, VERMELHO, VERDE, LARANJA, ROSA, CELESTE, PRETO]))
@@ -95,10 +94,6 @@ def texto_linhas(ax, linhas, cabecalho):  ## Coluna de números exatos, uma linh
     ax.axis("off")
 
 
-def limite(ax):  ## Linha tracejada do limite de 10 ms.
-    ax.axvline(SLA_MS, color=PRETO, lw=0.8, ls="--")
-
-
 def salvar(fig, nome):  ## Grava PDF (vetorial) e PNG (300 dpi) com fundo branco.
     for ext, kw in (("pdf", {}), ("png", {"dpi": 300})):
         fig.savefig(FIGURAS / f"{nome}.{ext}", **kw)
@@ -110,7 +105,7 @@ def marcador(forma, cor, rotulo):  ## Entrada de legenda para um ponto.
     return Line2D([], [], marker=forma, color=cor, ls="", ms=5, label=rotulo)
 
 
-def fig_sla():  ## Figura 1: p50, p95 e p99 do /predict (a) e zoom do p95 de /predict e /predict-json (b), com os valores exatos ao lado.
+def fig_tempo_por_requisicao():  ## Figura 1: p50, p95 e p99 do /predict (a) e zoom do p95 de /predict e /predict-json (b), com os valores exatos ao lado.
     fig, axs = plt.subplots(2, 2, figsize=mm(225, 150), sharey="row", width_ratios=[1, 1.15], layout="constrained")
     (ax1, tx1), (ax2, tx2) = axs
     marcas = {"p50": (AZUL, "o", -0.24), "p95": (VERMELHO, "s", 0.0), "p99": (VERDE, "^", 0.24)}
@@ -124,7 +119,6 @@ def fig_sla():  ## Figura 1: p50, p95 e p99 do /predict (a) e zoom do p95 de /pr
                       f"[{num(m, 'predict', 'p95_ic_inf_ms'):7.2f};{num(m, 'predict', 'p95_ic_sup_ms'):7.2f}]"
                       f"{num(m, 'predict', 'p99_ms'):8.2f} "
                       f"[{num(m, 'predict', 'p99_ic_inf_ms'):7.2f};{num(m, 'predict', 'p99_ic_sup_ms'):7.2f}]")
-    limite(ax1)
     eixo_y(ax1, ORDEM)
     eixo_x(ax1, "Time per request (ms)", "log", (5, 40), [5, 7, 10, 15, 20, 30])
     ax1.legend(handles=[marcador(f, c, q) for q, (c, f, _) in marcas.items()], loc="upper right", frameon=False)
@@ -140,14 +134,13 @@ def fig_sla():  ## Figura 1: p50, p95 e p99 do /predict (a) e zoom do p95 de /pr
             ax2.plot(num(m, e, "p95_ms"), i + desloc, forma, color=cor, ms=4, mec="white", mew=0.5)
             partes.append(f"{num(m, e, 'p95_ms'):7.2f} [{num(m, e, 'p95_ic_inf_ms'):6.2f};{num(m, e, 'p95_ic_sup_ms'):6.2f}]")
         linhas.append("   ".join(partes))
-    limite(ax2)
     eixo_y(ax2, perto)
     eixo_x(ax2, "p95 time per request (ms)", limites=(6.5, 11), ticks=[7, 8, 9, 10, 11])
     ax2.legend(handles=[marcador("s", VERMELHO, "/predict (binary)"), marcador("o", AZUL, "/predict-json")],
                loc="lower left", frameon=False)
     painel(ax2, "b")
     texto_linhas(tx2, linhas, f"p95, ms; [ ] = 95% CI\n{'/predict':>7} {'95% CI':^15}   {'/predict-json':>7} {'95% CI':^15}")
-    salvar(fig, "fig1-sla")
+    salvar(fig, "1-tempo-por-requisicao-http")
 
 
 def fig_decomposicao():  ## Figura 2: de onde vem o p50 do /predict: piso do HTTP, modelo em processo e resto, com os valores exatos ao lado.
@@ -160,7 +153,6 @@ def fig_decomposicao():  ## Figura 2: de onde vem o p50 do /predict: piso do HTT
         v = np.array([f(DEC[m]) for m in ORDEM])
         ax.barh(range(len(ORDEM)), v, left=esquerda, color=cor, height=0.62, label=nome)
         esquerda += v
-    limite(ax)
     eixo_y(ax, ORDEM)
     eixo_x(ax, "Median time per request (ms)", limites=(0, 28), ticks=[0, 5, 10, 15, 20, 25])
     ax.legend(loc="upper right", frameon=False)
@@ -170,7 +162,7 @@ def fig_decomposicao():  ## Figura 2: de onde vem o p50 do /predict: piso do HTT
         ping, proc, tot = float(d["ping_p50_ms"]), float(d["em_processo_p50_ms"]), float(d["predict_p50_ms"])
         linhas.append(f"{ping:6.2f}{proc:8.2f}{tot - ping - proc:7.2f}{tot:9.2f}")
     texto_linhas(tx, linhas, f"p50, ms\n{'/ping':>6}{'model':>8}{'rest':>7}{'total':>9}")
-    salvar(fig, "fig2-decomposicao")
+    salvar(fig, "2-de-onde-vem-o-p50")
 
 
 def fig_deriva():  ## Figura 3: variação do p95 do /predict entre rodadas (a) e temperatura no início (b), com as tabelas dos valores.
@@ -216,7 +208,7 @@ def fig_deriva():  ## Figura 3: variação do p95 do /predict entre rodadas (a) 
     at2.set_title("Temperature at run start, by round", fontsize=7.5, loc="left", pad=14)
     fig.legend(handles=[marcador(MARCAS[m], CORES[m], m) for m in ORDEM], loc="outside lower center", ncol=7,
                frameon=False, columnspacing=1.0, handletextpad=0.2)
-    salvar(fig, "fig3-deriva")
+    salvar(fig, "3-deriva-entre-rodadas")
 
 
 def hora(texto):  ## Horas decimais desde a meia-noite.
@@ -244,7 +236,7 @@ def fig_temperatura():  ## Figura 4: temperatura de cada uma das 35 execuções 
     legenda = [marcador(MARCAS[m], CORES[m], m) for m in ORDEM]
     legenda.append(Line2D([], [], color=PRETO, lw=0.8, ls=(0, (4, 3)), label="80 °C"))
     fig.legend(handles=legenda, loc="outside lower center", ncol=8, frameon=False)
-    salvar(fig, "fig4-temperatura")
+    salvar(fig, "4-temperatura-por-execucao")
 
 
 def fig_temperatura_valores():  ## Figura 5 (complementar à 4): hora e temperatura exatas do início e do fim de cada execução.
@@ -268,7 +260,7 @@ def fig_temperatura_valores():  ## Figura 5 (complementar à 4): hora e temperat
     ax.grid(which="minor", color="white", lw=1.2)
     ax.tick_params(which="minor", length=0)
     fig.colorbar(im, ax=ax, label="Temperature at run start (°C)", shrink=0.8)
-    salvar(fig, "fig5-temperatura-valores")
+    salvar(fig, "5-temperatura-valores-exatos")
 
 
 def escrever_tabelas():  ## Grava o `tabelas.md` com os valores das figuras.
@@ -276,20 +268,13 @@ def escrever_tabelas():  ## Grava o `tabelas.md` com os valores das figuras.
          "Tempos em ms. IC de 95%: no p95, a união do IC bootstrap em blocos e do IC-t das repetições; no p99, o IC "
          "bootstrap. 5 repetições × 2.000 chamadas por modelo e endpoint. Latência **em loopback**, B = 1.", ""]
 
-    def veredito(m):
-        return DEC[m]["veredito_sla"]
-
-    L += ["## Veredito do SLA, `/predict` (figura 1)", "",
-          "| Modelo | p50 | p95 [IC] | p99 [IC] | Distância do p95 ao limite | Veredito pela regra | Leitura |", "|---|---|---|---|---|---|---|"]
+    L += ["## Latência do `/predict` (figura 1)", "",
+          "| Modelo | p50 | p95 [IC] | p99 [IC] |", "|---|---|---|---|"]
     for m in ORDEM:
-        d = (num(m, "predict", "p95_ms") - SLA_MS) / SLA_MS * 100
-        leitura = "firme" if abs(d) >= 10 else "no limite"
         L.append(f"| {m} | {pt(num(m, 'predict', 'p50_ms'))} | {pt(num(m, 'predict', 'p95_ms'))} "
                  f"[{pt(num(m, 'predict', 'p95_ic_inf_ms'))}; {pt(num(m, 'predict', 'p95_ic_sup_ms'))}] | "
-                 f"{pt(num(m, 'predict', 'p99_ms'))} [{pt(num(m, 'predict', 'p99_ic_inf_ms'))}; {pt(num(m, 'predict', 'p99_ic_sup_ms'))}] | "
-                 f"{pt(d, 1)}% | {veredito(m)} | {leitura} |")
-    L += ["", "A coluna \"Leitura\" é interpretação, não regra pré-registrada: \"firme\" = o p95 está a 10% ou mais do limite; "
-          "qualquer corte entre 5% e 22% separa os mesmos grupos.", "",
+                 f"{pt(num(m, 'predict', 'p99_ms'))} [{pt(num(m, 'predict', 'p99_ic_inf_ms'))}; {pt(num(m, 'predict', 'p99_ic_sup_ms'))}] |")
+    L += ["",
           "## `/predict-json` (figura 1b)", "", "| Modelo | p95 [IC] | JSON − binário, p50 |", "|---|---|---|"]
     for m in ORDEM:
         L.append(f"| {m} | {pt(num(m, 'predict_json', 'p95_ms'))} [{pt(num(m, 'predict_json', 'p95_ic_inf_ms'))}; "
@@ -326,7 +311,7 @@ def escrever_tabelas():  ## Grava o `tabelas.md` com os valores das figuras.
     print("ok tabelas.md")
 
 
-fig_sla()
+fig_tempo_por_requisicao()
 fig_decomposicao()
 fig_deriva()
 fig_temperatura()

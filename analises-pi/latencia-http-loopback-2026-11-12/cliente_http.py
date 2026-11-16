@@ -1,4 +1,4 @@
-## Cliente de carga do SLA via HTTP: um pedido por vez (laço fechado), conexão persistente, em loopback.
+## Cliente de carga da latência via HTTP em loopback: um pedido por vez (laço fechado), conexão persistente, em loopback.
 
 import argparse
 import http.client

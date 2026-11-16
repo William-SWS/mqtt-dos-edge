@@ -1,0 +1,7 @@
+experimento,celulas_validas,temp_min_c,temp_max_c,minutos_somados
+Mesmo processo × processo novo,24,70.6,72.5,20.0
+Custo do medidor de memória sobre a latência,20,71.1,72.5,13.4
+Pico de memória: máximo amostrado × contador do sistema,3,71.6,72.5,11.8
+Zerar o contador de pico de memória,1,54.0,55.0,0.1
+SVM com 1 × 4 threads,20,72.5,77.4,14.9
+Repetições necessárias para o intervalo de confiança,20,56.0,72.1,45.9

@@ -2,19 +2,17 @@
 
 Tempos em ms. IC de 95%: no p95, a união do IC bootstrap em blocos e do IC-t das repetições; no p99, o IC bootstrap. 5 repetições × 2.000 chamadas por modelo e endpoint. Latência **em loopback**, B = 1.
 
-## Veredito do SLA, `/predict` (figura 1)
+## Latência do `/predict` (figura 1)
 
-| Modelo | p50 | p95 [IC] | p99 [IC] | Distância do p95 ao limite | Veredito pela regra | Leitura |
-|---|---|---|---|---|---|---|
-| DecisionTree | 6,92 | 7,11 [7,07; 7,16] | 7,38 [7,28; 8,51] | -28,9% | passa | firme |
-| LDA | 7,50 | 7,71 [7,63; 7,79] | 8,09 [7,88; 9,26] | -22,9% | passa | firme |
-| GradientBoosting | 7,56 | 7,77 [7,69; 7,84] | 8,14 [7,95; 9,15] | -22,3% | passa | firme |
-| GaussianNB | 9,30 | 9,53 [9,33; 9,66] | 10,16 [9,74; 11,49] | -4,7% | passa | no limite |
-| QDA | 9,32 | 9,55 [9,37; 9,69] | 10,25 [9,84; 11,53] | -4,5% | passa | no limite |
-| SVM | 10,03 | 10,23 [10,12; 10,29] | 11,03 [10,52; 12,28] | 2,3% | falha | no limite |
-| RandomForest | 26,06 | 26,73 [26,49; 26,87] | 31,20 [29,21; 32,29] | 167,3% | falha | firme |
-
-A coluna "Leitura" é interpretação, não regra pré-registrada: "firme" = o p95 está a 10% ou mais do limite; qualquer corte entre 5% e 22% separa os mesmos grupos.
+| Modelo | p50 | p95 [IC] | p99 [IC] |
+|---|---|---|---|
+| DecisionTree | 6,92 | 7,11 [7,07; 7,16] | 7,38 [7,28; 8,51] |
+| LDA | 7,50 | 7,71 [7,63; 7,79] | 8,09 [7,88; 9,26] |
+| GradientBoosting | 7,56 | 7,77 [7,69; 7,84] | 8,14 [7,95; 9,15] |
+| GaussianNB | 9,30 | 9,53 [9,33; 9,66] | 10,16 [9,74; 11,49] |
+| QDA | 9,32 | 9,55 [9,37; 9,69] | 10,25 [9,84; 11,53] |
+| SVM | 10,03 | 10,23 [10,12; 10,29] | 11,03 [10,52; 12,28] |
+| RandomForest | 26,06 | 26,73 [26,49; 26,87] | 31,20 [29,21; 32,29] |
 
 ## `/predict-json` (figura 1b)
 

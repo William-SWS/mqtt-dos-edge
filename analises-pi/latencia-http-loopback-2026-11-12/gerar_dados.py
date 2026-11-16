@@ -1,4 +1,4 @@
-## Calcula, a partir dos dados brutos do SLA via HTTP, os CSVs agregados e os ICs (bootstrap em blocos, semente 42).
+## Calcula, a partir dos dados brutos da latência via HTTP em loopback, os CSVs agregados e os ICs (bootstrap em blocos, semente 42).
 
 import csv
 import json
@@ -9,11 +9,10 @@ import numpy as np
 from scipy import stats
 
 AQUI = Path(__file__).parent
-RAIZ = AQUI.parents[1] / "outputs" / "paper_protocol" / "device" / "sla_http"  ## dados brutos (não versionados)
+RAIZ = AQUI.parents[1] / "outputs" / "paper_protocol" / "device" / "latencia_http_loopback"  ## dados brutos (não versionados)
 EM_PROCESSO = AQUI.parent / "bateria-ref-2026-11-12" / "dados" / "ref_latencias_agregado_ic.csv"
 SAIDA = AQUI / "dados"
 NB = 2000
-SLA_MS = 10.0
 MODELOS = ["DecisionTree", "LDA", "GaussianNB", "QDA", "GradientBoosting", "SVM", "RandomForest"]
 ENDPOINTS = ["ping", "predict", "predict_json"]
 
@@ -84,18 +83,14 @@ for model in MODELOS:
         medians[model, name] = p50
         latency.append([model, name, R, n, round(p50, 3), round(p95, 3), round(p95_lo, 3), round(p95_hi, 3),
                         round(p99, 3), round(lo99, 3), round(hi99, 3), round(np.mean([lag1(r) for r in reps]), 3)])
-        if name == "predict":
-            verdict = "passa" if p95_hi <= SLA_MS else "falha" if p95_lo > SLA_MS else "inconclusivo"
-            decomposition.append([model, verdict])
         per_rep = [round(float(np.percentile(r, 95)), 3) for r in reps]
         drift.append([model, name, *per_rep])
 
-verdicts = dict(decomposition)
 rows = []
 for model in MODELOS:
     ping, pred, js = (medians[model, e] for e in ENDPOINTS)
     rows.append([model, round(ping, 3), round(pred, 3), round(pred - ping, 3), round(base[model], 3),
-                 round((pred - ping) / base[model], 3), round(js - pred, 3), verdicts[model]])
+                 round((pred - ping) / base[model], 3), round(js - pred, 3)])
 
 # canários: p50 antes e depois, por execução
 canary = []
@@ -109,7 +104,7 @@ for model in MODELOS:
 # ambiente por execução: hora, temperatura e `throttled` do log (o script lê antes de subir o servidor e depois de
 # derrubá-lo, como na bateria de 12/11) e temperatura da janela de medição (o cliente lê logo antes e logo depois)
 log_runs, atual = {}, None
-for linha in (RAIZ.parent / "sla_http.log").read_text().splitlines():
+for linha in (RAIZ.parent / "latencia_http_loopback.log").read_text().splitlines():
     a = re.match(r"antes: (\S+) temp=([\d.]+)'C throttled=(\S+) (\S+) rep(\d+)", linha)
     if a:
         atual = [a[1], float(a[2]), a[3], a[4].split("__")[-1], int(a[5])]
@@ -132,15 +127,15 @@ def write(name, header, data):  ## Grava um CSV em `dados/`.
         csv.writer(file).writerows([header, *data])
 
 
-write("sla_latencias_agregado_ic.csv",
+write("http_latencias_agregado_ic.csv",
       ["modelo", "endpoint", "repeticoes", "n_por_repeticao", "p50_ms", "p95_ms", "p95_ic_inf_ms", "p95_ic_sup_ms",
        "p99_ms", "p99_ic_inf_ms", "p99_ic_sup_ms", "autocorrelacao_lag1_media"], latency)
-write("sla_decomposicao.csv",
+write("http_decomposicao.csv",
       ["modelo", "ping_p50_ms", "predict_p50_ms", "predict_menos_ping_ms", "em_processo_p50_ms",
-       "razao_predict_menos_ping_sobre_em_processo", "json_menos_predict_ms", "veredito_sla"], rows)
-write("sla_p95_por_repeticao.csv", ["modelo", "endpoint", "rep1", "rep2", "rep3", "rep4", "rep5"], drift)
-write("sla_canarios.csv", ["modelo", "canario", "p50_antes_ms", "p50_depois_ms"], canary)
-write("sla_execucoes.csv",
+       "razao_predict_menos_ping_sobre_em_processo", "json_menos_predict_ms"], rows)
+write("http_p95_por_repeticao.csv", ["modelo", "endpoint", "rep1", "rep2", "rep3", "rep4", "rep5"], drift)
+write("http_canarios.csv", ["modelo", "canario", "p50_antes_ms", "p50_depois_ms"], canary)
+write("http_execucoes.csv",
       ["modelo", "rep", "hora_inicio", "temp_inicio_C", "hora_fim", "temp_fim_C", "throttled_inicio", "throttled_fim",
        "temp_janela_antes_C", "temp_janela_depois_C", "freq_kHz", "governor", "threads"], env)
 print("ok")

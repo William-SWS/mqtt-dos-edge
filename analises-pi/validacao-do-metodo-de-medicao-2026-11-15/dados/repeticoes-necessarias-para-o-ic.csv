@@ -1,0 +1,13 @@
+modelo,processos_R,subconjuntos,meia_largura_media_pct,meia_largura_pior_pct
+LowVariance-DecisionTree,3,100,2.061,3.2
+LowVariance-DecisionTree,4,100,1.256,1.788
+LowVariance-DecisionTree,5,100,0.998,1.32
+LowVariance-DecisionTree,6,100,0.874,1.06
+LowVariance-DecisionTree,8,45,0.698,0.777
+LowVariance-DecisionTree,10,1,0.6,0.6
+LowVariance-RandomForest,3,100,0.989,1.769
+LowVariance-RandomForest,4,100,0.674,0.966
+LowVariance-RandomForest,5,100,0.53,0.711
+LowVariance-RandomForest,6,100,0.45,0.559
+LowVariance-RandomForest,8,45,0.393,0.447
+LowVariance-RandomForest,10,1,0.377,0.377

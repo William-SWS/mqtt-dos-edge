@@ -10,7 +10,7 @@ gráficos antigos do `legacy/paretto/` (pontos com barras de IC, fronteira em la
 | Eixo | Direção | Fonte | Incerteza mostrada |
 |---|---|---|---|
 | Qualidade: MCC no conjunto de teste | maximizar | `outputs/paper_protocol/test.csv` (cópia dos números em `dados/`) | IC 95% por bootstrap de fluxos inteiros |
-| Latência: p95 com B = 1 | minimizar | **HTTP** (`/predict` em loopback, bateria do SLA de 13/11) ou **em processo** (bateria de 12/11) | IC exploratório da D164 (no p95, a união do bootstrap com o IC-t) |
+| Latência: p95 com B = 1 | minimizar | **HTTP** (`/predict` em loopback, bateria de 13/11, HTTP em loopback) ou **em processo** (bateria de 12/11) | IC exploratório da D164 (no p95, a união do bootstrap com o IC-t) |
 | Memória: ΔPSS contra o modelo nulo | minimizar | bateria de 12/11 | mínimo e máximo entre as repetições (n = 5; a árvore, 6) |
 
 - **Duas versões da latência:** `http` é a que a bateria de uma hora mediu (7 modelos); `inproc` é o eixo do
@@ -18,7 +18,7 @@ gráficos antigos do `legacy/paretto/` (pontos com barras de IC, fronteira em la
   modelos, o que desloca os pontos mas não muda a ordem.
 - **Só os 7 modelos LowVariance.** As variantes MI-k5 e MI-k8 (GradientBoosting e RandomForest) não entram: elas só têm
   MCC na validação, sem MCC no teste e sem IC por fluxo.
-- **O RandomForest entra**, mesmo falhando o SLA (p95 de 26,73 ms via HTTP).
+- **O RandomForest entra** (p95 de 26,73 ms via HTTP).
 
 ## Como a fronteira é lida
 
@@ -47,7 +47,7 @@ Todas usam os três eixos juntos. Os valores estão em `tabelas.md`.
   a menor memória (ΔPSS ≈ 0).
 - **GradientBoosting e SVM** estão na fronteira só nas estimativas pontuais. O GradientBoosting tem MCC 0,0019 acima da
   árvore (dentro do IC e da margem de 0,005) e gasta 5,17 MiB contra 1,26 MiB, então a árvore o ε-domina. O SVM tem MCC
-  0,0014 acima do LDA, também dentro da margem, e **falha o SLA** (10,23 ms).
+  0,0014 acima do LDA, também dentro da margem, e tem p95 de 10,23 ms via HTTP.
 - **GaussianNB e QDA** são dominados pelo LDA: o LDA é melhor em latência e memória, e o MCC deles é igual ou menor.
 - **RandomForest** é dominado pelo GradientBoosting em MCC (0,9586 contra 0,9588), latência e memória.
 - **Todos são "possíveis"**, porque os IC do MCC são muito largos (de 0,72 a 0,90 nos modelos fracos): com n efetivo de
@@ -62,16 +62,14 @@ Largura de 280 a 285 mm. Os PDFs não são versionados. Os valores exatos estão
 **Legenda (pt):** Fronteira de Pareto exploratória de 7 modelos nos três eixos, em três projeções: (a) MCC × p95, (b)
 MCC × ΔPSS e (c) ΔPSS × p95; a fronteira (losango laranja) é a dos três eixos juntos, por isso a mesma nas três
 projeções. Círculos azuis são dominados. As barras cinza são o IC de 95% (MCC e p95) e o mínimo e o máximo entre
-repetições (ΔPSS). A linha tracejada marca 10 ms (SLA, só na versão HTTP). Cada ponto traz o nome e os dois valores do
-painel; a tabela sob os gráficos traz MCC, p95 e ΔPSS com os intervalos, o veredito do SLA via HTTP e se o modelo está
-na fronteira. Eixo de latência em escala logarítmica.
+repetições (ΔPSS). Cada ponto traz o nome e os dois valores do
+painel; a tabela sob os gráficos traz MCC, p95 e ΔPSS com os intervalos e se o modelo está na fronteira. Eixo de latência em escala logarítmica.
 
 **Caption (en):** Exploratory Pareto frontier of 7 models on three axes, shown as three projections: (a) MCC × p95, (b)
 MCC × ΔPSS and (c) ΔPSS × p95. The frontier (orange diamonds) is computed on the three axes together, so it is the same
 in all projections; blue circles are dominated. Grey bars are the 95% CI (MCC, p95) and the min to max across
-repetitions (ΔPSS). The dashed line marks 10 ms (SLA, HTTP version only). Each point is labelled with its name and the
-two values of the panel; the table under the plots gives MCC, p95 and ΔPSS with their intervals, the HTTP SLA verdict
-and frontier membership. Log scale on the latency axis.
+repetitions (ΔPSS). Each point is labelled with its name and the
+two values of the panel; the table under the plots gives MCC, p95 and ΔPSS with their intervals and frontier membership. Log scale on the latency axis.
 
 ### As três vistas da figura 1, uma por imagem
 
@@ -91,14 +89,12 @@ terceiro eixo traz o p95 HTTP).
 **Legenda (pt):** um dos três cortes da fronteira de Pareto exploratória dos 7 modelos. Losango laranja: na fronteira
 dos três eixos (estimativas pontuais); círculo azul: dominado. As barras cinza são o IC de 95% (MCC e p95) e o mínimo e
 o máximo entre repetições (ΔPSS). Cada ponto traz o nome e os dois valores do gráfico. A tabela sob o gráfico traz os
-números exatos com os intervalos, o terceiro eixo e a situação do modelo. A linha tracejada marca 10 ms (SLA, só nas
-versões HTTP).
+números exatos com os intervalos, o terceiro eixo e a situação do modelo.
 
 **Caption (en):** One of the three views of the exploratory Pareto frontier of the 7 models. Orange diamond: on the
 three-axis frontier (point estimates); blue circle: dominated. Grey bars are the 95% CI (MCC, p95) and the min to max
 across repetitions (ΔPSS). Each point is labelled with its name and the two plotted values. The table under the plot
-gives the exact numbers with their intervals, the third (unplotted) axis and the model's status. The dashed line marks
-10 ms (SLA, HTTP versions only).
+gives the exact numbers with their intervals, the third (unplotted) axis and the model's status.
 
 ### `figuras/fig2-intervalos-http.png` e `figuras/fig2-intervalos-inproc.png`
 

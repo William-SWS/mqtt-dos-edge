@@ -15,9 +15,8 @@ estão abaixo, em português e em inglês, e os mesmos valores estão em [tabela
   aquecimento e 2.000 chamadas cronometradas ao `predict`, em sequência. 5 repetições por configuração (3 nos controles
   da árvore). O SVM em B = 1024 foi medido à parte: 10 repetições de 1.000 chamadas, em duas metades de 5 com 5 minutos
   de descanso.
-- **O que é.** Latência **em processo** (sem rede, HTTP nem JSON) e memória do processo. O limite do projeto
-  (p95 ≤ 10 ms) vale via HTTP, que ainda não foi medido; a linha de 10 ms nas figuras só mostra quem já o ultrapassa em
-  processo.
+- **O que é.** Latência **em processo** (sem rede, HTTP nem JSON) e memória do processo. A latência via HTTP em loopback está em
+  `../latencia-http-loopback-2026-11-12/`.
 - **Configurações.** "k = 5" e "k = 8" são os modelos com o seletor MutualInformation (5 e 8 variáveis); as demais usam
   o seletor LowVariance. Nas figuras, "Tree (start)" e "Tree (end)" (árvore, início e fim) são a mesma árvore medida no
   começo e no fim da bateria (controle de deriva).
@@ -37,8 +36,8 @@ estão abaixo, em português e em inglês, e os mesmos valores estão em [tabela
 ## Legendas
 
 **Figura 1. Latência por chamada (p50, p95 e p99) de cada configuração, em ordem do p95 em B = 1.**
-(a) B = 1. (b) B = 1024. Eixo x em escala logarítmica. A linha tracejada marca 10 ms. Barras: IC de 95% do p95 e do
-p99. Só a RandomForest passa de 10 ms em B = 1 (22,9 a 23,3 ms); as demais ficam entre 3,6 e 6,8 ms. Em B = 1024 a
+(a) B = 1. (b) B = 1024. Eixo x em escala logarítmica. Barras: IC de 95% do p95 e do
+p99. Em B = 1 a RandomForest leva 22,9 a 23,3 ms e as demais, de 3,6 a 6,8 ms. Em B = 1024 a
 latência vai de 4,9 ms (árvore) a 37,7 ms (RandomForest) e 326 ms (SVM).
 
 **Figura 2. Custo de cada modelo.**
@@ -82,8 +81,8 @@ circular blocks of consecutive calls) for p99, and, for p95, the union of that i
 repetitions.
 
 **Figure 1. Per-call inference latency (p50, p95 and p99) of each configuration, ordered by p95 at B = 1.**
-(a) B = 1. (b) B = 1024. Log-scaled x axis. The dashed line marks 10 ms. Only RandomForest exceeds 10 ms at B = 1
-(22.9 to 23.3 ms); all others are between 3.6 and 6.8 ms. At B = 1024, latency ranges from 4.9 ms (tree) to 37.7 ms
+(a) B = 1. (b) B = 1024. Log-scaled x axis. At B = 1, RandomForest takes
+22.9 to 23.3 ms and all others 3.6 to 6.8 ms. At B = 1024, latency ranges from 4.9 ms (tree) to 37.7 ms
 (RandomForest) and 326 ms (SVM). In-process latency (no network, HTTP or JSON).
 
 **Figure 2. Cost of each model.**

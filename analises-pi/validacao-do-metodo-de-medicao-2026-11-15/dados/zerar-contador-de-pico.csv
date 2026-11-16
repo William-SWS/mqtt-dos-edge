@@ -1,0 +1,7 @@
+leitura,valor_mib
+1. memória antes de alocar (referência),76.941
+2. pico depois de alocar 100 MiB,177.191
+3. memória atual depois de liberar e zerar,77.266
+4. pico logo depois de zerar,77.266
+5. pico depois de alocar mais 30 MiB,106.938
+6. pico lido por um descritor novo (não zerado),177.191

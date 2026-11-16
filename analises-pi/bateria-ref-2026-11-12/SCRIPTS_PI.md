@@ -110,14 +110,23 @@ Recalcula o sha256 de cada arquivo do bundle e compara com o manifesto. Rodar de
 ### 4. Levantamento do host (comandos C1–C16)
 
 Registra o hardware, o kernel, o cgroup, o PSI, o governor, a saúde (subtensão e temperatura), os serviços e a
-rede do Pi. É o que diz ao ticket 18 o que o dispositivo suporta. Ainda **não é um arquivo do repositório**: é
-um bloco de comandos colado no terminal.
+rede do Pi. É o que diz ao ticket 18 o que o dispositivo suporta. Desde 2026-11-15 é o script
+`edge/scripts/host_survey.sh` (C1 a C16 e dois blocos novos, C17 e C18, da condição de referência); a primeira
+execução, de 2026-11-11, foi um bloco de comandos colado no terminal.
 
 - **Origem:** relatório `docs/analises/claude-science-2026-10-30.md`, §5 (C1–C13), mais C14 a C16 (`ip -br addr`,
   `tailscale status`, `ps … tailscaled`), acrescentados na decisão 148.
-- **Comando:** o bloco do passo 5 do guia da sessão de 2026-11-11 (começa em
-  `mkdir -p outputs/device && { echo "## C1"; … } 2>&1 | tee outputs/device/host.txt`).
-- **Saída em arquivo:** `outputs/device/host.txt`, **no Pi**.
+- **Comando** (só lê; recusa sobrescrever; **antes, mova o `host.txt` antigo**, que é o de 2026-11-11, fora do
+  protocolo):
+
+  ```bash
+  mv outputs/device/host.txt outputs/device/host_2026-11-11_fora-do-protocolo.txt
+  edge/scripts/host_survey.sh
+  ```
+
+- **Saída em arquivo:** `outputs/device/host.txt` (variável `OUT`), **no Pi**; no PC, em
+  `outputs/paper_protocol/device/host.txt`. C17 mostra o governor de cada núcleo, o `lightdm`, processos ao lado e os
+  IRQs de rede; C18, os controladores e os arquivos de memória e pressão do escopo de usuário.
 - **Execuções no Pi:** uma vez. Resultado resumido na decisão 148 (sem o controlador `memory` do cgroup, sem
   PSI, governor `ondemand`, Wi-Fi, 54,0 °C em repouso).
   Depois do reinício com `cgroup_enable=memory cgroup_memory=1 psi=1` no `cmdline.txt` (decisão 152), só o
@@ -389,7 +398,7 @@ sobrevive à queda do SSH.
 
 - **Condição:** desktop desligado e governor `performance`, a de referência da decisão 159 (proposta, aguardando
   confirmação da autora).
-- **Método:** B=1 (a latência do SLA e do Pareto) sempre com 2000 chamadas, 5 repetições e aquecimento de 200, como a
+- **Método:** B=1 (a latência do Pareto) sempre com 2000 chamadas, 5 repetições e aquecimento de 200, como a
   árvore; p95 e p99 pedem isso (decisão 161). A árvore abre e fecha a bateria como controle de deriva (3 repetições).
   Só o SVM precisa de duas execuções (B=1 e B=1024), porque o B=1024 dele leva ~0,34 s por chamada e estouraria o
   timeout de 600 s por processo, que o profiler não expõe. O B=1024 do SVM roda com 1000 chamadas e **10 repetições**,
@@ -488,7 +497,7 @@ sobrevive à queda do SSH.
 - **Limitações:** a ordem não é balanceada (o controle da árvore no início e no fim só mostra a deriva), e a
   bateria dura mais de 2h num Pi sem ventoinha: a temperatura fica nos `temp_ref_*.txt` e no `environment_before/after`
   de cada `.jsonl`. O B=1024 do SVM tem 1000 chamadas por repetição (o p99 de cada uma tem ~10 pontos; juntas, ~100) e
-  aquecimento de 20; ele não entra no SLA nem no Pareto. As outras configurações têm só 5 repetições. Exploratório, sem valor para o artigo.
+  aquecimento de 20; ele não entra no Pareto. As outras configurações têm só 5 repetições. Exploratório, sem valor para o artigo.
 - **Memória do SVM:** o profiler lê a memória depois de todos os lotes da execução; os números de memória do SVM vêm
   das execuções `LowVariance__SVM_B1024_a` e `_b` (o estado mais parecido com o das outras, que rodam B=1 e depois B=1024), e a
   latência de B=1 vem da `LowVariance__SVM_B1`. Dividir não muda a latência de B=1, que na execução junta também é
@@ -498,7 +507,11 @@ sobrevive à queda do SSH.
   temperatura foi de 51 °C (início) a 75,4 °C (fim do SVM B=1024). Os dados estão em
   `outputs/paper_protocol/device/` e os CSVs consolidados em `.../csv/ref_*.csv` (decisão 165).
 
-### 9. Roteiro: latência via HTTP em loopback (SLA p95 ≤ 10 ms, B = 1)
+### 9. Roteiro: latência via HTTP em loopback (B = 1)
+
+**Nomes antigos:** a execução de 13/11 rodou com `sla_http.sh` e saídas em `outputs/device/sla_http*`, e a pasta de análise era
+`analises-pi/sla-http-2026-11-12`. Hoje são `latencia_http.sh`, `outputs/device/latencia_http_loopback*` e
+`analises-pi/latencia-http-loopback-2026-11-12`; os comandos abaixo usam os nomes novos (no rasp, copie de novo antes de rodar).
 
 Mede o que a bateria da entrada 8 não mediu: a latência **via HTTP** (`/ping`, `/predict`, `/predict-json` e os dois
 canários) de 7 modelos, com o cliente de carga **no próprio Pi, em loopback**. Escolhas da autora em 2026-11-12:
@@ -510,9 +523,9 @@ desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais d
   (`OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` e `MKL_NUM_THREADS` = 1, conferidas pelo `/meta`; o cliente **aborta** se
   o `/meta` mostrar outro número). **Servidor no núcleo 2 e cliente no núcleo 3** (`taskset`); os núcleos 0 e 1 ficam
   para o sistema. A bateria da entrada 8 **não** fixou núcleos: isso muda a condição e entra como limitação.
-- **Código:** `analises-pi/sla-http-2026-11-12/cliente_http.py` (o cliente) e `sla_http.sh` (o laço). O cliente só usa
+- **Código:** `analises-pi/latencia-http-loopback-2026-11-12/cliente_http.py` (o cliente) e `latencia_http.sh` (o laço). O cliente só usa
   a biblioteca padrão e o NumPy. Ele serve até o ticket 20 criar o `loadgen.py` oficial.
-- **O que cada processo faz:** o `sla_http.sh` sobe o servidor (`uvicorn`, 1 worker, `127.0.0.1:8768`, **novo a cada
+- **O que cada processo faz:** o `latencia_http.sh` sobe o servidor (`uvicorn`, 1 worker, `127.0.0.1:8768`, **novo a cada
   execução**), chama o cliente e derruba o servidor. O cliente espera o `/health`, confere o `/meta`, faz 10 chamadas de
   aquecimento e 100 medidas em cada canário (CPU e memória, antes), depois 200 de aquecimento e 2000 medidas em
   `/ping`, `/predict` e `/predict-json` (B = 1, uma requisição por vez, conexão persistente), e de novo os canários
@@ -523,15 +536,13 @@ desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais d
   `SVM`, `RandomForest`, todos com `LowVariance`). Nas rodadas 2 e 4 a ordem é inversa, para a temperatura não coincidir
   sempre com o mesmo modelo. A árvore **não** abre nem fecha a bateria como controle de deriva (a deriva sai da
   comparação entre rodadas).
-- **Saídas** (em `outputs/device/sla_http/`): `<modelo>/<endpoint>_rep<NN>.npy` (durações em ns, na ordem das
+- **Saídas** (em `outputs/device/latencia_http_loopback/`): `<modelo>/<endpoint>_rep<NN>.npy` (durações em ns, na ordem das
   chamadas), `<modelo>/rep<NN>.json` (p50, p95 e p99 de cada endpoint, versões, governor, temperatura e frequência
-  antes e depois) e `servidor_<modelo>_rep<N>.log`. O log da bateria fica ao lado, em `outputs/device/sla_http.log`
+  antes e depois) e `servidor_<modelo>_rep<N>.log`. O log da bateria fica ao lado, em `outputs/device/latencia_http_loopback.log`
   (com temperatura e `throttled` antes e depois de cada execução). O cliente recusa um `rep<NN>.json` que já existe.
 - **Método estatístico (pré-registrado em 2026-11-12, antes dos dados; decisão 170):**
   - Desfecho principal: o p95 do `/predict` com B = 1, por modelo; IC pelo método da decisão 164 (bootstrap de dois
     níveis com blocos circulares, 2000 reamostragens, semente 42; no p95, a união com o IC-t das repetições).
-  - Veredito do SLA por modelo: **passa** se o limite superior do IC do p95 for ≤ 10 ms; **falha** se o limite inferior
-    for > 10 ms; **inconclusivo** nos demais casos. O SLA é revisável até o fim do ticket 19 (decisão 157).
   - Decomposição, descritiva (sem teste): custo do HTTP = p50 do `/ping`; custo do modelo via HTTP = p50 do `/predict`
     menos p50 do `/ping`, comparado ao p50 em processo da bateria; custo do JSON = p50 do `/predict-json` menos p50 do
     `/predict`.
@@ -549,14 +560,14 @@ desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais d
 
    ```bash
    ssh larces@100.97.210.57 'mkdir -p ~/mqtt-dos-edge/analises-pi'
-   rsync -av /home/william/Projetos/mqtt-dos-edge/analises-pi/sla-http-2026-11-12 larces@100.97.210.57:~/mqtt-dos-edge/analises-pi/
+   rsync -av /home/william/Projetos/mqtt-dos-edge/analises-pi/latencia-http-loopback-2026-11-12 larces@100.97.210.57:~/mqtt-dos-edge/analises-pi/
    ```
 
 2. No `PI-1`, conferir que o bundle e os arquivos estão lá, que nada roda ao lado, e preparar a condição de referência:
 
    ```bash
    cd ~/mqtt-dos-edge
-   ls analises-pi/sla-http-2026-11-12                 # cliente_http.py  sla_http.sh
+   ls analises-pi/latencia-http-loopback-2026-11-12                 # cliente_http.py  latencia_http.sh
    ls outputs/paper_protocol/pi/bundle/configs | wc -l   # 11
    pgrep -fa 'uvicorn|edge_bench|tee -a outputs/device/ambiente.log' || echo "nada rodando ao lado"
    sudo systemctl stop lightdm; systemctl is-active lightdm
@@ -572,8 +583,8 @@ desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais d
 
    ```bash
    cd ~/mqtt-dos-edge
-   OUT=outputs/device/sla_http_smoke N_CALLS=50 WARMUP=10 REPS=1 MODELS=LowVariance__DecisionTree \
-     bash analises-pi/sla-http-2026-11-12/sla_http.sh
+   OUT=outputs/device/latencia_http_loopback_smoke N_CALLS=50 WARMUP=10 REPS=1 MODELS=LowVariance__DecisionTree \
+     bash analises-pi/latencia-http-loopback-2026-11-12/latencia_http.sh
    ```
 
    A primeira linha deve ser `governor=performance lightdm=inactive`; devem sair sete linhas de p50/p95/p99
@@ -585,8 +596,8 @@ desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais d
 
    ```bash
    cd ~/mqtt-dos-edge
-   nohup bash analises-pi/sla-http-2026-11-12/sla_http.sh > outputs/device/sla_http.log 2>&1 &
-   tail -f outputs/device/sla_http.log          # Ctrl+C sai do tail e não para a bateria
+   nohup bash analises-pi/latencia-http-loopback-2026-11-12/latencia_http.sh > outputs/device/latencia_http_loopback.log 2>&1 &
+   tail -f outputs/device/latencia_http_loopback.log          # Ctrl+C sai do tail e não para a bateria
    ```
 
    O fim é a linha `fim=...`. Linhas `FALHOU:` indicam execuções a repetir (veja abaixo).
@@ -604,17 +615,17 @@ desktop desligado e loopback (decisão 170). Roda só no terminal `PI-1`, mais d
    rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device /home/william/Projetos/mqtt-dos-edge/outputs/paper_protocol/
    ```
 
-- **Se uma execução falhar:** o `sla_http.log` mostra qual. O cliente recusa um `rep<NN>.json` que já existe, então
-  para repetir só aquela, apague os arquivos dela (`outputs/device/sla_http/<modelo>/*_rep<NN>.*`) e rode, no `PI-1`,
-  `REP_LIST=<N> MODELS=<modelo> nohup bash analises-pi/sla-http-2026-11-12/sla_http.sh >> outputs/device/sla_http.log 2>&1 &`
+- **Se uma execução falhar:** o `latencia_http_loopback.log` mostra qual. O cliente recusa um `rep<NN>.json` que já existe, então
+  para repetir só aquela, apague os arquivos dela (`outputs/device/latencia_http_loopback/<modelo>/*_rep<NN>.*`) e rode, no `PI-1`,
+  `REP_LIST=<N> MODELS=<modelo> nohup bash analises-pi/latencia-http-loopback-2026-11-12/latencia_http.sh >> outputs/device/latencia_http_loopback.log 2>&1 &`
   (a repetição e o modelo vêm do log).
-- **Se parar a bateria:** `pkill -f sla_http.sh; pkill -f cliente_http.py; pkill -f 'uvicorn --factory edge_bench.api'`.
+- **Se parar a bateria:** `pkill -f latencia_http.sh; pkill -f cliente_http.py; pkill -f 'uvicorn --factory edge_bench.api'`.
 - **Execuções no Pi:** antes, o cliente e o script foram testados na máquina de desenvolvimento (2 modelos, 2
   repetições, 50 chamadas); esses números (PC, sem valor) não vão para nenhuma tabela. **Bateria feita em 2026-11-13,
   das 18:28 às 19:31 (63 min; a estimativa era 75)**: 35 execuções (7 modelos × 5 rodadas), nenhuma falhou,
   `throttled=0x0` nas 70 leituras, governor `performance` e 1,8 GHz em todas, 1 thread conferida no `/meta`, temperatura
-  de 52,1 °C (início) a 68,6 °C (maior leitura final, `vcgencmd` antes e depois de cada execução). Os dados estão em `outputs/paper_protocol/device/sla_http/` e os CSVs agregados em
-  `analises-pi/sla-http-2026-11-12/dados/` (gerados por `gerar_dados.py`; decisão 173).
+  de 52,1 °C (início) a 68,6 °C (maior leitura final, `vcgencmd` antes e depois de cada execução). Os dados estão em `outputs/paper_protocol/device/latencia_http_loopback/` e os CSVs agregados em
+  `analises-pi/latencia-http-loopback-2026-11-12/dados/` (gerados por `gerar_dados.py`; decisão 173).
 
 ### 10. Instrumentação de recursos e controle da plataforma (`platform_setup.sh`, `run_cell.sh`, `sampler`)
 
@@ -643,7 +654,7 @@ em 2026-11-14** (veja "Execuções no rasp").
   edge/scripts/platform_setup.sh status    # só lê: governor de cada núcleo, afinidade dos IRQs de rede, lightdm
   edge/scripts/platform_setup.sh apply     # performance, IRQs para o núcleo 0, desktop desligado; guarda o estado de antes
   edge/scripts/run_cell.sh LowVariance__DecisionTree -- \
-    taskset -c 3 uv run --package edge-bench python analises-pi/sla-http-2026-11-12/cliente_http.py \
+    taskset -c 3 uv run --package edge-bench python analises-pi/latencia-http-loopback-2026-11-12/cliente_http.py \
       --port 8768 --bundle outputs/paper_protocol/pi/bundle --model LowVariance__DecisionTree \
       --out outputs/device/celula_teste --rep 1 --n-calls 200 --warmup 20
   edge/scripts/platform_setup.sh restore   # devolve o governor, os IRQs e o lightdm como estavam
@@ -687,12 +698,79 @@ em 2026-11-14** (veja "Execuções no rasp").
   - Os números do cliente nesta execução (por exemplo `/predict` p50 6,82 ms) vieram de uma célula de teste com 200
     chamadas e não entram em nenhuma tabela.
 
+### 11. Validação do método de medição: cinco experimentos e a repetição necessária para o IC (`edge_bench.validation`)
+
+Os cinco experimentos que dizem se a régua mede o que diz medir, e a escolha do número de repetições e do bloco do
+intervalo de confiança (IC) da latência. O critério de cada um (e o limite da meia-largura do IC) foi **escrito antes
+do dado** na decisão 182 e aprovado na 184. Cada célula roda num **processo novo**, num escopo `systemd-run --user
+--scope`, com o worker no núcleo 2 e o medidor de memória (nos experimentos "custo do medidor" e "pico amostrado ×
+contador") no núcleo 1; a ordem das células é sorteada (semente 42) e fica em `ordem.json`. O código só **mede** no
+rasp: a análise (cerca de 4 minutos, por causa do bootstrap) roda no PC.
+
+**Nomes antigos:** os comandos de 2026-11-15 foram rodados com `v1`, `v2`, `v3`, `v4`, `v5` e `calibrate`; hoje são
+`mesmo-vs-novo-processo`, `custo-do-medidor`, `pico-amostrado-vs-contador`, `zerar-contador-de-pico`, `svm-1-vs-4-threads` e
+`repeticoes-para-ic`. Os arquivos brutos no PC foram renomeados da mesma forma (`v5__B1__T4__r1` virou
+`svm_1_vs_4_threads__lote1__threads4__rep1`). A tabela completa está no README de
+`analises-pi/validacao-do-metodo-de-medicao-2026-11-15/`.
+
+- **Código:** `edge/src/edge_bench/validation.py` (testes em `edge/tests/test_validation.py`).
+- **Pré-requisitos:** os da entrada 10 (controlador `memory`, PSI, kernel >= 6.12) e a condição de referência
+  (`platform_setup.sh apply`). O comando **recusa começar** se algum núcleo não estiver em `performance`
+  (`--skip-platform-check` só para testar fora do rasp).
+- **Comandos** (terminal `PI-1`, em `~/mqtt-dos-edge`; um experimento por vez, cada um com `--no-analyze`):
+
+  ```bash
+  uv run --package edge-bench python -m edge_bench.validation zerar-contador-de-pico --no-analyze      # segundos
+  uv run --package edge-bench python -m edge_bench.validation repeticoes-para-ic --no-analyze          # 10 processos x 10.000 chamadas, árvore e Random Forest
+  uv run --package edge-bench python -m edge_bench.validation mesmo-vs-novo-processo --no-analyze      # árvore e Random Forest
+  uv run --package edge-bench python -m edge_bench.validation custo-do-medidor --no-analyze            # 10 blocos, com e sem medidor
+  uv run --package edge-bench python -m edge_bench.validation pico-amostrado-vs-contador --no-analyze  # 3 rajadas da Random Forest
+  uv run --package edge-bench python -m edge_bench.validation svm-1-vs-4-threads --no-analyze          # SVM com 1 e 4 threads
+  uv run --package edge-bench python -m edge_bench.validation analyze                                  # (no PC) tabela de decisões
+  ```
+
+  Opções: `--out` (`outputs/device/validation`), `--configs-dir` (`outputs/paper_protocol/pi/configs`),
+  `--worker-cpus` (2; "SVM com 1 × 4 threads" usa sempre 0-3), `--sampler-cpu` (1), `--interval` (1 s), `--no-scope`,
+  `--config` (repetições para o IC; repetível; padrão árvore e Random Forest), `--n-calls`, `--warmup`,
+  `--rounds` (mesmo vs novo), `--blocks` (custo do medidor), `--processes` (pico amostrado e repetições para o IC),
+  `--reps` (SVM) e `--first` (repetições para o IC: `--first 11` numera a coleta extra de mais 10 processos). Os
+  padrões são os da decisão 182.
+- **Retomar e refazer:** uma célula **válida** já gravada não se repete (pode-se relançar o mesmo comando depois de uma
+  queda). Uma célula que falhou ou foi descartada (`throttled` mudou ou com bit de "agora" ligado) vira
+  `<rótulo>.invalida.json` e é refeita **uma vez**, no fim do plano.
+- **Saídas** (por célula, em `outputs/device/validation/`): `<rótulo>.npy` (durações em ns, laços x chamadas),
+  `<rótulo>.result.json` (o que o filho mediu: `threadpool_info`, relógios, pico), `<rótulo>.cell.json` (comando,
+  sensores antes e depois, `throttled`, validade), `<rótulo>.resources.ndjson` (o medidor de memória) e
+  `<rótulo>.log`. Da análise: `decisions.csv` (uma linha por resultado, com o limite e o efeito no protocolo) e
+  `resumo.json` (todos os números, inclusive a repetição necessária por bloco e por R), lidos pela seção 11 do
+  `experiments.ipynb`.
+- **O que cada um mede:**
+  - **Zerar o contador de pico:** aloca 100 MiB, libera, zera o `memory.peak` pelo **mesmo descritor**, aloca 30 MiB;
+    cinco conferências. Também lê o pico por um descritor novo (informativo).
+  - **Repetições para o IC** (árvore e Random Forest, cada uma com seus 10 processos): autocorrelação, `l_acf`, `n`
+    efetivo, meia-largura do IC95% do p95 (união do bootstrap com o IC-t) por bloco de {10, 25, 50, 100, 200} e por R
+    de {3, 4, 5, 6, 8, 10}.
+  - **Mesmo processo × processo novo:** 2 rodadas de 1 processo com 5 laços seguidos e 5 processos novos, em ordem sorteada.
+  - **Custo do medidor:** 10 blocos de (com medidor, sem medidor), 10.000 chamadas da árvore.
+  - **Pico amostrado × contador:** 3 rajadas de 10.000 chamadas B = 1 da Random Forest, com o `memory.peak` zerado antes e lido depois.
+  - **SVM com 1 × 4 threads:** `LowVariance__SVM`, B = 1 e B = 1.024, 1 e 4 threads, 5 processos por braço, núcleos 0 a 3.
+- **O que NÃO cobre:** estresse (as repetições valem para o regime isolado), outros modelos além dos citados, rede e HTTP.
+  **"Pico amostrado × contador" só discrimina se o pico variar durante a rajada:** o `resumo.json` traz a primeira
+  amostra da janela, e se ela for igual ao pico o teste passa sem ter testado nada; esse caso é dito, não escondido.
+- **Execuções no PC (teste, sem valor):** 2026-11-15, árvore e Random Forest com 1.500 a 10.000 chamadas, escopo e
+  medidor reais; os números do PC não entram em nenhuma tabela.
+- **Execuções no rasp:** 2026-11-15, na condição de referência (`apply`, governor `performance`, desktop desligado), por SSH
+  pelo Tailscale. **88 células válidas, nenhuma descartada, `throttled` sempre `0x0`**; a placa ficou entre 54,0 e 77,4 °C
+  (a regra de 55 °C de temperatura inicial foi relaxada para esta bateria, decisão 184). Soma dos tempos das células,
+  medida: 106,1 min (repetições para o IC 45,9; mesmo vs novo 20,0; SVM 14,9; custo do medidor 13,4; pico amostrado 11,8;
+  zerar o contador 0,1). A análise no PC levou 4 min 6 s. Antes dos comandos, `host_survey.sh` gravou `host.txt`.
+  Resultados e figuras em `analises-pi/validacao-do-metodo-de-medicao-2026-11-15/`.
+
 ---
 
 ## Planejados (ainda não existem)
 
-Previstos nos tickets 19 a 22, **sem código**. Quando forem escritos, passam para a seção "Scripts":
-`edge/src/edge_bench/validation.py` (19); `loadgen.py`, `matrix.py`, `stress.py` e
-`edge/scripts/run_matrix.sh` (20); `extract.py` (22).
+Previstos nos tickets 20 a 22, **sem código**. Quando forem escritos, passam para a seção "Scripts":
+`loadgen.py`, `matrix.py`, `stress.py` e `edge/scripts/run_matrix.sh` (20); `extract.py` (22).
 
 

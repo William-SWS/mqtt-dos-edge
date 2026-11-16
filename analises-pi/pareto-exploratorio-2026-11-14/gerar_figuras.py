@@ -18,19 +18,18 @@ FIGURAS.mkdir(exist_ok=True)
 
 ## Paleta Okabe-Ito. Na fronteira: losango laranja; dominado: círculo azul (como nos gráficos do legacy).
 AZUL, LARANJA, PRETO, CINZA, CINZA_ESC = "#0072B2", "#E69F00", "#000000", "#BBBBBB", "#666666"
-SLA_MS = 10.0
 VARIANTES = {
     "http": {
         "arquivo": "pareto_http.csv",
         "latencia": "p95 of /predict via HTTP loopback, B = 1 (ms)",
         "curta": "p95 HTTP (ms)",
-        "xlim": (6, 32), "ticks": [6, 8, 10, 15, 20, 30], "sla": True,
+        "xlim": (6, 32), "ticks": [6, 8, 10, 15, 20, 30],
     },
     "inproc": {
         "arquivo": "pareto_inproc.csv",
         "latencia": "p95 of predict in process, B = 1 (ms)",
         "curta": "p95 in-process (ms)",
-        "xlim": (3, 30), "ticks": [3, 4, 5, 7, 10, 15, 20, 30], "sla": False,
+        "xlim": (3, 30), "ticks": [3, 4, 5, 7, 10, 15, 20, 30],
     },
 }
 
@@ -49,7 +48,7 @@ def ler(variante):  ## As linhas de uma variante, com os números e as marcas j�
     with open(DADOS / VARIANTES[variante]["arquivo"], encoding="utf-8") as f:
         for r in csv.DictReader(f):
             for chave, valor in r.items():
-                if chave not in ("config", "label", "sla_http", "dominated_by"):
+                if chave not in ("config", "label", "dominated_by"):
                     r[chave] = valor == "True" if valor in ("True", "False") else float(valor)
             linhas.append(r)
     return sorted(linhas, key=lambda r: r["p95_ms"])
@@ -136,18 +135,17 @@ def legenda_marcas(ax, onde="center", ancora=(0.5, 0.62)):  ## Legenda dos marca
 
 
 def tabela(ax, linhas, v):  ## Os números exatos de cada modelo, em colunas de fonte monoespaçada alinhadas à esquerda.
-    larguras = (17, 24, 33, 25, 12)
-    cabecalho = ("Model", "MCC [95% CI]", v["curta"] + " [95% CI]", "ΔPSS MiB [min, max]", "SLA (HTTP)", "On frontier")
+    larguras = (17, 24, 33, 25)
+    cabecalho = ("Model", "MCC [95% CI]", v["curta"] + " [95% CI]", "ΔPSS MiB [min, max]", "On frontier")
     ax.set_xlim(0, 1)
     ax.set_ylim(len(linhas) + 0.4, -1.1)
     ax.axis("off")
     ax.text(0, -1, "".join(f"{c:<{w}}" for c, w in zip(cabecalho, larguras)) + cabecalho[-1], family="monospace", fontsize=6.6, fontweight="bold", va="center")
-    traducao = {"passa": "pass", "falha": "fail", "n/a": "n/a"}
     for i, r in enumerate(linhas):
         quem = "yes" if r["point"] else f"no, dominated by {r['dominated_by'].replace(';', ', ')}"
         campos = (r["label"], f"{r['mcc']:.4f} [{r['mcc_low']:.3f}, {r['mcc_high']:.3f}]",
                   f"{r['p95_ms']:.2f} [{r['p95_low_ms']:.2f}, {r['p95_high_ms']:.2f}]",
-                  f"{r['dpss_mib']:.2f} [{r['dpss_min_mib']:.2f}, {r['dpss_max_mib']:.2f}]", traducao[r["sla_http"]])
+                  f"{r['dpss_mib']:.2f} [{r['dpss_min_mib']:.2f}, {r['dpss_max_mib']:.2f}]")
         ax.text(0, i, "".join(f"{c:<{w}}" for c, w in zip(campos, larguras)) + quem, family="monospace", fontsize=6.6, va="center")
 
 
@@ -174,10 +172,6 @@ def fig_projecoes(variante):  ## Três projeções dos três eixos (a fronteira 
     b.set_ylabel("MCC on the test set")
     c.set_xlabel(v["latencia"])
     c.set_ylabel("ΔPSS vs null model (MiB)")
-    if v["sla"]:
-        for ax in (a, c):
-            ax.axvline(SLA_MS, color=PRETO, lw=0.8, ls="--", zorder=1)
-        a.text(SLA_MS * 1.02, 0.683, "10 ms (SLA)", fontsize=6.5, va="bottom")
     for ax, letra in ((a, "a"), (b, "b"), (c, "c")):
         painel(ax, letra)
     rotular(a, [(r["p95_ms"], r["mcc"], f"{r['label']}\n({r['p95_ms']:.2f} ms; {r['mcc']:.4f})") for r in linhas])
@@ -221,9 +215,6 @@ def fig_painel(variante, qual):  ## Um painel da figura 1 sozinho, maior, com a 
     ax.set_ylim(*((0.68, 0.99) if d["y"] == "mcc" else (-1.5, 13.5)))
     ax.set_xlabel(nomes[d["x"]])
     ax.set_ylabel(nomes[d["y"]])
-    if v["sla"] and d["x"] == "p95_ms":
-        ax.axvline(SLA_MS, color=PRETO, lw=0.8, ls="--", zorder=1)
-        ax.text(SLA_MS * 1.02, ax.get_ylim()[0] + 0.015 * (ax.get_ylim()[1] - ax.get_ylim()[0]), "10 ms (SLA)", fontsize=6.5, va="bottom")
 
     def texto(r, chave):  ## O valor de um eixo com a unidade, para o rótulo do ponto.
         return f"{r[chave]:.4f}" if chave == "mcc" else f"{r[chave]:.2f} {unidade[chave]}"
@@ -274,8 +265,6 @@ def fig_intervalos(variante):  ## Cada eixo com o seu intervalo, e quatro leitur
         painel(ax, "abc"[k])
     eixo_log(eixos[1], v)
     eixos[2].set_xlim(-1, 13)
-    if v["sla"]:
-        eixos[1].axvline(SLA_MS, color=PRETO, lw=0.8, ls="--", zorder=1)
     ax = fig.add_subplot(grade[0, 3])
     ax.set_xlim(0, 1)
     ax.set_ylim(n - 0.5, -0.5)
@@ -303,17 +292,17 @@ def fig_intervalos(variante):  ## Cada eixo com o seu intervalo, e quatro leitur
 
 def escrever_tabelas():  ## `tabelas.md`: os mesmos números das figuras, em pt-BR.
     texto = ["# Tabelas do Pareto exploratório (valores de cada figura)\n"]
-    for variante, titulo in (("http", "Latência via HTTP (bateria do SLA de 13/11), 7 modelos"), ("inproc", "Latência em processo (bateria de 12/11), 7 modelos")):
+    for variante, titulo in (("http", "Latência via HTTP em loopback (bateria de 13/11), 7 modelos"), ("inproc", "Latência em processo (bateria de 12/11), 7 modelos")):
         linhas = ler(variante)
         texto.append(f"\n## {titulo}\n")
-        texto.append("| Modelo | MCC [IC 95%] | p95 (ms) [IC 95%] | ΔPSS (MiB) [mín, máx] | SLA (HTTP) | Fronteira (pontual) | ε (não dominado) | Possível | Certa | Dominado por |")
-        texto.append("|---|---|---|---|---|---|---|---|---|---|")
+        texto.append("| Modelo | MCC [IC 95%] | p95 (ms) [IC 95%] | ΔPSS (MiB) [mín, máx] | Fronteira (pontual) | ε (não dominado) | Possível | Certa | Dominado por |")
+        texto.append("|---|---|---|---|---|---|---|---|---|")
         for r in linhas:
             sn = lambda marcado: "sim" if marcado else "não"
             texto.append(
                 f"| {r['label']} | {pt(r['mcc'], 4)} [{pt(r['mcc_low'], 3)}; {pt(r['mcc_high'], 3)}] "
                 f"| {pt(r['p95_ms'])} [{pt(r['p95_low_ms'])}; {pt(r['p95_high_ms'])}] "
-                f"| {pt(r['dpss_mib'])} [{pt(r['dpss_min_mib'])}; {pt(r['dpss_max_mib'])}] | {r['sla_http']} "
+                f"| {pt(r['dpss_mib'])} [{pt(r['dpss_min_mib'])}; {pt(r['dpss_max_mib'])}] "
                 f"| {sn(r['point'])} | {sn(r['eps_not_dominated'])} | {sn(r['possible'])} | {sn(r['certain'])} | {r['dominated_by'].replace(';', ', ') or '-'} |")
     (AQUI / "tabelas.md").write_text("\n".join(texto) + "\n", encoding="utf-8")
     print("ok tabelas.md")

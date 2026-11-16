@@ -2,7 +2,7 @@
 # Mede a latência via HTTP (B = 1) em loopback: servidor no núcleo 2, cliente no núcleo 3, 1 thread.
 # Variáveis opcionais: OUT, N_CALLS, WARMUP, REPS, MODELS (lista separada por espaço), REP_LIST (ex.: "3" ou "2 4"; vale no lugar de REPS), SERVER_CORE, CLIENT_CORE.
 cd "$(dirname "$0")/../.."
-OUT=${OUT:-outputs/device/sla_http}
+OUT=${OUT:-outputs/device/latencia_http_loopback}
 N_CALLS=${N_CALLS:-2000}
 WARMUP=${WARMUP:-200}
 REPS=${REPS:-5}
@@ -21,7 +21,7 @@ rodar() {
   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 EDGE_BUNDLE=$BUNDLE EDGE_MODEL=$m \
     taskset -c $SERVER_CORE uv run --package edge-bench uvicorn --factory edge_bench.api:app_from_env \
     --workers 1 --host 127.0.0.1 --port $PORT --log-level warning > "$OUT/servidor_${m}_rep$rep.log" 2>&1 &
-  taskset -c $CLIENT_CORE uv run --package edge-bench python analises-pi/sla-http-2026-11-12/cliente_http.py \
+  taskset -c $CLIENT_CORE uv run --package edge-bench python analises-pi/latencia-http-loopback-2026-11-12/cliente_http.py \
     --port $PORT --bundle $BUNDLE --model "$m" --out "$OUT" --rep "$rep" \
     --n-calls "$N_CALLS" --warmup "$WARMUP" || echo "FALHOU: $m rep$rep"
   pkill -f 'uvicorn --factory edge_bench.api'; wait

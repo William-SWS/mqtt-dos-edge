@@ -1,0 +1,10 @@
+experimento,configuracao,o_que_se_mediu,valor,limite,veredito,efeito_no_protocolo,n
+Mesmo processo × processo novo,LowVariance-DecisionTree,(mediana p95 mesmo - novo) / novo,+0.21%,|d| <= 5%,não detectado,sem mudança: o protocolo já usa processo novo,10
+Mesmo processo × processo novo,LowVariance-RandomForest,(mediana p95 mesmo - novo) / novo,+0.05%,|d| <= 5%,não detectado,sem mudança: o protocolo já usa processo novo,10
+Custo do medidor de memória,"árvore, B = 1","Δp95 pareado (com - sem amostrador), mediana [IC95%]",+43.47 µs [+17.09; +56.93],"<= 73.19 µs (máx(2%, 5 µs))",fundir,L e R podem ser fundidas,10
+Pico amostrado × contador,"RandomForest, B = 1",maior lacuna (contador - amostrado) / contador,0.28% (o pico subiu 0.25 MiB na rajada),<= 5%,amostra_vale,o máximo amostrado pode entrar nas tabelas,3
+Zerar o contador de pico,worker no escopo,5 conferências do reset com 100 MiB,todas passam,todas,passa,o reset pelo mesmo descritor funciona,1
+SVM com 1 × 4 threads,"SVM, B = 1",(mediana p50 com 4 - com 1 thread) / com 1,+0.47%,|d| <= 5%,não muda,SVM fora do subexperimento de threads,5
+SVM com 1 × 4 threads,"SVM, B = 1024",(mediana p50 com 4 - com 1 thread) / com 1,+1.08%,|d| <= 5%,não muda,SVM fora do subexperimento de threads,5
+Repetições para o intervalo de confiança,LowVariance-DecisionTree,"meia-largura do IC95% do p95 (R = 10, bloco 29)",0.60%,<= 1.00%,"R mínimo 5, bloco 29",usar R >= 5 e bloco 29,10
+Repetições para o intervalo de confiança,LowVariance-RandomForest,"meia-largura do IC95% do p95 (R = 10, bloco 10)",0.36%,<= 1.00%,"R mínimo 3, bloco 10",usar R >= 3 e bloco 10,10

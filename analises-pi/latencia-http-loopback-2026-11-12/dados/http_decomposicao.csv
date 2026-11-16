@@ -1,0 +1,8 @@
+modelo,ping_p50_ms,predict_p50_ms,predict_menos_ping_ms,em_processo_p50_ms,razao_predict_menos_ping_sobre_em_processo,json_menos_predict_ms
+DecisionTree,2.548,6.919,4.371,3.483,1.255,0.361
+LDA,2.557,7.499,4.942,4.061,1.217,0.338
+GaussianNB,2.553,9.3,6.748,5.761,1.171,0.337
+QDA,2.541,9.319,6.778,5.863,1.156,0.352
+GradientBoosting,2.564,7.562,4.997,4.198,1.19,0.362
+SVM,2.551,10.033,7.482,6.663,1.123,0.342
+RandomForest,2.556,26.062,23.506,22.448,1.047,0.436

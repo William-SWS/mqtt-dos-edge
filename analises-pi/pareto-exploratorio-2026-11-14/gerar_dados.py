@@ -8,7 +8,7 @@ RAIZ = AQUI.parents[1]
 DADOS = AQUI / "dados"
 DADOS.mkdir(exist_ok=True)
 BATERIA = RAIZ / "analises-pi/bateria-ref-2026-11-12/dados"
-SLA = RAIZ / "analises-pi/sla-http-2026-11-12/dados"
+HTTP = RAIZ / "analises-pi/latencia-http-loopback-2026-11-12/dados"
 TESTE = RAIZ / "outputs/paper_protocol/test.csv"
 
 ## Margens da ε-dominância (relativa, absoluta): MCC ±0,005; latência máx(5%, 5 µs); ΔPSS máx(5%, 64 KiB).
@@ -65,13 +65,12 @@ def latencia_processo(config):  ## p95 em processo, B = 1 (ms); a árvore tem do
 
 def latencia_http(config):  ## p95 do /predict via HTTP em loopback, B = 1 (ms), com o IC exploratório.
     modelo = config.split("__")[1]
-    r = next(r for r in ler(SLA / "sla_latencias_agregado_ic.csv") if r["modelo"] == modelo and r["endpoint"] == "predict")
+    r = next(r for r in ler(HTTP / "http_latencias_agregado_ic.csv") if r["modelo"] == modelo and r["endpoint"] == "predict")
     return float(r["p95_ms"]), float(r["p95_ic_inf_ms"]), float(r["p95_ic_sup_ms"])
 
 
 def montar(variante, configs):  ## As linhas de uma variante, já com as quatro leituras da fronteira (ponto, ε, possível e certa).
     teste = {f"{r['selector']}__{r['model']}": r for r in ler(TESTE)}
-    veredito = {r["modelo"]: r["veredito_sla"] for r in ler(SLA / "sla_decomposicao.csv")}
     linhas = []
     for config in configs:
         t = teste[config]
@@ -82,7 +81,6 @@ def montar(variante, configs):  ## As linhas de uma variante, já com as quatro 
             "mcc": float(t["mcc"]), "mcc_low": float(t["mcc_low"]), "mcc_high": float(t["mcc_high"]),
             "p95_ms": lat[0], "p95_low_ms": lat[1], "p95_high_ms": lat[2],
             "dpss_mib": mem[0], "dpss_min_mib": mem[1], "dpss_max_mib": mem[2],
-            "sla_http": veredito[config.split("__")[1]],
         })
     centro = [vetor(l["mcc"], l["p95_ms"], l["dpss_mib"]) for l in linhas]
     melhor = [vetor(l["mcc_high"], l["p95_low_ms"], l["dpss_min_mib"]) for l in linhas]

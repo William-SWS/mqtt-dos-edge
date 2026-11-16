@@ -1,0 +1,41 @@
+modelo,grupo,unidade,p95_us
+LowVariance-DecisionTree,mesmo processo,"rodada1, laço 1",3677.78
+LowVariance-DecisionTree,mesmo processo,"rodada1, laço 2",3674.396
+LowVariance-DecisionTree,mesmo processo,"rodada1, laço 3",3670.482
+LowVariance-DecisionTree,mesmo processo,"rodada1, laço 4",3673.595
+LowVariance-DecisionTree,mesmo processo,"rodada1, laço 5",3682.075
+LowVariance-DecisionTree,processo novo,"rodada1, novo1",3633.657
+LowVariance-DecisionTree,processo novo,"rodada1, novo2",3695.437
+LowVariance-DecisionTree,processo novo,"rodada1, novo3",3674.649
+LowVariance-DecisionTree,processo novo,"rodada1, novo4",3650.523
+LowVariance-DecisionTree,processo novo,"rodada1, novo5",3659.959
+LowVariance-DecisionTree,mesmo processo,"rodada2, laço 1",3677.019
+LowVariance-DecisionTree,mesmo processo,"rodada2, laço 2",3694.111
+LowVariance-DecisionTree,mesmo processo,"rodada2, laço 3",3695.28
+LowVariance-DecisionTree,mesmo processo,"rodada2, laço 4",3692.057
+LowVariance-DecisionTree,mesmo processo,"rodada2, laço 5",3682.229
+LowVariance-DecisionTree,processo novo,"rodada2, novo1",3671.544
+LowVariance-DecisionTree,processo novo,"rodada2, novo2",3672.64
+LowVariance-DecisionTree,processo novo,"rodada2, novo3",3689.51
+LowVariance-DecisionTree,processo novo,"rodada2, novo4",3652.007
+LowVariance-DecisionTree,processo novo,"rodada2, novo5",3691.132
+LowVariance-RandomForest,mesmo processo,"rodada1, laço 1",22773.002
+LowVariance-RandomForest,mesmo processo,"rodada1, laço 2",22774.493
+LowVariance-RandomForest,mesmo processo,"rodada1, laço 3",22743.312
+LowVariance-RandomForest,mesmo processo,"rodada1, laço 4",22676.289
+LowVariance-RandomForest,mesmo processo,"rodada1, laço 5",22700.97
+LowVariance-RandomForest,processo novo,"rodada1, novo1",23087.505
+LowVariance-RandomForest,processo novo,"rodada1, novo2",22783.146
+LowVariance-RandomForest,processo novo,"rodada1, novo3",23233.917
+LowVariance-RandomForest,processo novo,"rodada1, novo4",22986.875
+LowVariance-RandomForest,processo novo,"rodada1, novo5",23257.218
+LowVariance-RandomForest,mesmo processo,"rodada2, laço 1",23473.324
+LowVariance-RandomForest,mesmo processo,"rodada2, laço 2",23474.913
+LowVariance-RandomForest,mesmo processo,"rodada2, laço 3",23427.777
+LowVariance-RandomForest,mesmo processo,"rodada2, laço 4",23399.578
+LowVariance-RandomForest,mesmo processo,"rodada2, laço 5",23402.578
+LowVariance-RandomForest,processo novo,"rodada2, novo1",23080.706
+LowVariance-RandomForest,processo novo,"rodada2, novo2",23283.196
+LowVariance-RandomForest,processo novo,"rodada2, novo3",22736.567
+LowVariance-RandomForest,processo novo,"rodada2, novo4",23068.31
+LowVariance-RandomForest,processo novo,"rodada2, novo5",22863.041
