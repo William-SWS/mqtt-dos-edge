@@ -309,6 +309,7 @@ class Cell(NamedTuple):  ## Uma célula planejada.
     threads: int = 1
     cpus: str | None = None
     sampler: bool = False
+    module: str = "edge_bench.validation"
 
 
 def short_name(  ## O nome de uma configuração sem o separador duplo, para os rótulos.
@@ -460,7 +461,7 @@ def sibling(  ## O caminho `<prefixo><sufixo>`, sem tratar um ponto do rótulo c
     return Path(str(prefix) + suffix)
 
 
-def command_for(  ## A linha de comando do filho: o escopo do systemd, os núcleos e `python -m edge_bench.validation child`.
+def command_for(  ## A linha de comando do filho: o escopo do systemd, os núcleos e `python -m <módulo da célula> child`.
     cell: Cell, prefix: Path, scope: bool
 ) -> list[str]:
     command = []
@@ -472,7 +473,7 @@ def command_for(  ## A linha de comando do filho: o escopo do systemd, os núcle
         *command,
         sys.executable,
         "-m",
-        "edge_bench.validation",
+        cell.module,
         "child",
         *cell.child,
         "--out",

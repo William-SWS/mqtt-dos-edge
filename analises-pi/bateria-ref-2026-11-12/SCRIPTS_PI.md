@@ -766,6 +766,149 @@ rasp: a análise (cerca de 4 minutos, por causa do bootstrap) roda no PC.
   zerar o contador 0,1). A análise no PC levou 4 min 6 s. Antes dos comandos, `host_survey.sh` gravou `host.txt`.
   Resultados e figuras em `analises-pi/validacao-do-metodo-de-medicao-2026-11-15/`.
 
+### 12. Rodada final sem estresse: latência em processo, latência via HTTP em loopback e memória (`edge_bench.isolated_round`, `run_isolated_round.sh`)
+
+A bateria que gera os números de latência e memória para o Pareto, **só no regime isolado** (sem estresse, sem MQTT),
+com o método validado na entrada 11: cada célula é um **processo novo** num escopo `systemd-run --user --scope`, 1
+thread, ordem sorteada (semente 42), **R = 6 processos por configuração** e IC (intervalo de confiança) do p95 com
+**bloco de 29** chamadas (decisões 187 e 188). As configurações são as 7 com seletor LowVariance (DecisionTree, LDA,
+GradientBoosting, GaussianNB, QDA, SVM, RandomForest), lidas do **bundle** (`outputs/paper_protocol/pi/bundle/configs/`).
+O código só **mede** no rasp; a análise (bootstrap) roda no PC.
+
+- **Código:** `edge/src/edge_bench/isolated_round.py` (testes em `edge/tests/test_isolated_round.py`) e
+  `edge/scripts/run_isolated_round.sh`, que roda as três partes em sequência com `--no-analyze`. O executor de células
+  (escopo, núcleos, `throttled`, segunda passada) é o de `edge_bench.validation`.
+- **As três partes** (cada uma com seu subcomando, sua pasta e sua `ordem.json`):
+
+  | Parte (subcomando; pasta) | O que mede | Por processo | Núcleos |
+  |---|---|---|---|
+  | Latência em processo (`latencia-em-processo`; `latencia_em_processo/`) | duração de cada `predict` de 1 linha, **sem o medidor de memória** | 200 de aquecimento + 10.000 chamadas | worker no 2 |
+  | Latência via HTTP em loopback (`latencia-http-loopback`; `latencia_http_loopback/`) | duração de cada `POST /predict` binário de 1 linha, do envio até a resposta lida, um pedido por vez numa conexão persistente; um **servidor novo** por processo, e as predições recebidas são conferidas contra as do treino | 200 + 10.000 | servidor no 2, cliente no 3 |
+  | Memória (`memoria`; `memoria/`) | PSS, USS e pico do `memory.peak` (zerado pelo **mesmo descritor** depois do aquecimento, lido depois das chamadas), também do **modelo nulo**; o medidor de memória (núcleo 1, 1 s) amostra ao lado só como conferência | 200 + 2.000 | worker no 2, medidor no 1 |
+
+  Ficam 42 células em cada parte de latência e 48 na de memória (7 configurações e o modelo nulo × 6).
+- **Rótulos:** `latencia_em_processo__LowVariance-RandomForest__processo03`,
+  `latencia_http_loopback__LowVariance-SVM__processo01`, `memoria__modelo-nulo__processo06`.
+- **Comandos:**
+
+  ```bash
+  nohup edge/scripts/run_isolated_round.sh > outputs/device/rodada_final_sem_estresse.log 2>&1 &   # no rasp, as três partes
+  uv run --package edge-bench python -m edge_bench.isolated_round latencia-em-processo --no-analyze  # no rasp, uma parte só
+  uv run --package edge-bench python -m edge_bench.isolated_round analyze --out outputs/paper_protocol/device/rodada_final_sem_estresse  # no PC
+  ```
+
+  Variáveis do script: `OUT` (`outputs/device/rodada_final_sem_estresse`), `PARTS` (as três, na ordem em que rodam) e
+  `EXTRA` (opções passadas a todas as partes). Opções dos subcomandos: `--bundle`, `--out`, `--config` (repetível),
+  `--processes` (6), `--n-calls` (10.000 nas latências, 2.000 na memória), `--warmup` (200), `--worker-cpus` (2; na parte
+  HTTP é o núcleo do servidor), `--client-cpu` (3) e `--port` (8768) na parte HTTP, `--sampler-cpu` (1) e `--interval`
+  (1 s) na memória, `--no-scope`, `--skip-platform-check` (só fora do rasp) e `--no-analyze`. O `analyze` aceita
+  `--block` (29) e `--n-boot` (2.000).
+- **Pré-requisitos:** os da entrada 10 (controlador `memory`, kernel >= 6.12) e a condição de referência
+  (`platform_setup.sh apply`); cada parte **recusa começar** se algum núcleo não estiver em `performance`.
+- **Retomar e refazer:** relançar o mesmo comando retoma de onde parou (uma célula válida não se repete). Uma célula que
+  falhou ou foi descartada (`throttled` mudou ou com algum dos 4 bits baixos ligado) vira `<rótulo>.invalida.json` e é
+  refeita **uma vez**, no fim da parte. A temperatura é registrada e não descarta nada (decisão 184).
+- **Saídas no rasp** (`outputs/device/rodada_final_sem_estresse/`): `host.txt` (`host_survey.sh`, uma vez); por parte,
+  `ordem.json`, `plataforma.json` e, por célula, `<rótulo>.cell.json` (sensores antes e depois, `throttled`, validade,
+  segundos), `<rótulo>.result.json`, `<rótulo>.log` e, nas latências, `<rótulo>.npy` (durações em ns, 1 × 10.000); na
+  memória, `<rótulo>.resources.ndjson` (o medidor).
+- **Saídas da análise no PC** (na mesma pasta): `latencia_em_processo_por_configuracao.csv` e
+  `latencia_http_loopback_por_configuracao.csv` (estimativa, IC95% e meia-largura de p50, p95, p99 e média; no p95, a
+  união do bootstrap de dois níveis com o IC-t dos p95 por processo; a coluna `p95_dentro_do_limite` confere a
+  meia-largura contra 1,0%), os `*_por_processo.csv` (percentis, temperatura, `throttled` e segundos de cada processo),
+  `memoria_por_configuracao.csv` (mediana e amplitude entre processos do PSS, do ΔPSS, do pico e do Δpico; maior lacuna
+  entre o pico do contador e o máximo amostrado), `memoria_por_processo.csv` e `resumo.json`. ΔPSS e Δpico de cada
+  processo = o valor dele menos a **mediana do modelo nulo**.
+- **O que NÃO cobre:** estresse e MQTT (ticket 20); os 4 modelos com seletor MutualInformation; lotes maiores que 1
+  linha; `/ping`, `/predict-json` e os canários (medidos na entrada 9). O bloco de 29 foi calibrado **em processo**; no
+  HTTP ele é reusado sem calibração própria, e a meia-largura é conferida depois.
+- **Se alguma configuração passar de 1,0%** na meia-largura do p95: não se ajusta nada em silêncio; a autora decide (decisão
+  nova) se coleta mais processos só para ela, com `--config <ela> --processes <R maior>` (as células já feitas não se
+  repetem; as novas recebem os números seguintes).
+- **Estimativa de duração (conta minha, não medida):** latência em processo ~55 min (as 7 configurações somam ≈ 54 ms
+  por chamada em processo, × 10.200 × 6); via HTTP ~80 min (a bateria HTTP de 13/11 levou 63 min para 35 execuções de
+  três endpoints); memória ~12 min (≈ 54 ms × 2.200 × 6, mais o modelo nulo); e o início dos 132 processos (carregar o
+  modelo; o servidor ainda confere o bundle), uns 15 a 30 min. Total de **2,5 a 3 h**.
+- **Execuções no PC (teste, sem valor):** 2026-11-15, árvore e Random Forest, 2 processos, 100 a 300 chamadas, as três
+  partes pelo script e pela CLI, com escopo `systemd-run` e medidor reais; a trava de `performance` recusou começar no
+  PC (governor `powersave`), como esperado. Nenhum número do PC entra em tabela.
+- **Execuções no rasp:** 2026-11-15 às 23:04 até 2026-11-16 às 01:42, na condição de referência, por SSH pelo Tailscale,
+  com o teste curto antes. **132 células válidas, nenhuma descartada, `throttled` sempre `0x0`**; temperatura de 62,8 a
+  73,5 °C nas latências. Soma dos tempos das células, medida: latência em processo 56,9 min e via HTTP 85,3 min (as
+  estimativas eram 55 e 80). Dados brutos no PC em `outputs/paper_protocol/device/rodada_final_sem_estresse/`, analisados
+  no PC com `analyze`. Na conferência contra 1,0%, só a RandomForest em processo passou (meia-largura de 1,14%).
+  **2026-11-16, coleta extra (decisão 189):** mais 4 processos da RandomForest em processo (`--config
+  LowVariance__RandomForest --processes 10`), log em `outputs/device/rodada_final_randomforest_mais_4_processos.log`;
+  a `ordem.json` de antes foi guardada em `ordem_rodada_com_6_processos.json`. 4 células válidas (235 a 241 s cada,
+  `throttled` `0x0`); com R = 10 a meia-largura do p95 caiu para 0,92%.
+
+#### Roteiro para a autora (PC e rasp)
+
+Dois terminais: `PC` (em `/home/william/Projetos/mqtt-dos-edge`) e `PI-1` (`ssh larces@100.97.210.57`, em
+`~/mqtt-dos-edge`). A rodada roda com `nohup`, então continua se o SSH cair.
+
+1. No **PC**, levar o código novo (`edge/` inteiro: `validation.py` mudou numa linha e há módulo e script novos; sem
+   dependência nova, não precisa de `uv sync`):
+
+   ```bash
+   rsync -av --exclude __pycache__ edge larces@100.97.210.57:~/mqtt-dos-edge/
+   ```
+
+2. No `PI-1`, conferir que o código chegou, que o bundle tem as 7 configurações e que nada roda ao lado; depois preparar a
+   condição de referência:
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   ls edge/src/edge_bench/isolated_round.py edge/scripts/run_isolated_round.sh
+   ls outputs/paper_protocol/pi/bundle/configs | grep -c LowVariance          # 7
+   pgrep -fa 'uvicorn|edge_bench' || echo "nada rodando ao lado"
+   edge/scripts/platform_setup.sh apply
+   vcgencmd get_throttled; vcgencmd measure_temp
+   ```
+
+   Esperado: `nada rodando ao lado`, os quatro núcleos em `performance`, os IRQs de rede no núcleo 0, `lightdm=inactive`
+   e `throttled=0x0`.
+
+3. No `PI-1`, **teste curto** (árvore, 2 processos, 200 chamadas, as três partes; uns 2 a 3 minutos, estimativa; não é
+   resultado, fica numa pasta à parte):
+
+   ```bash
+   OUT=outputs/device/rodada_final_sem_estresse_teste \
+     EXTRA="--config LowVariance__DecisionTree --processes 2 --n-calls 200 --warmup 20" \
+     edge/scripts/run_isolated_round.sh
+   ```
+
+   Devem sair 2 + 2 + 4 linhas `ok` e a linha `fim=`. Se aparecer `DESCARTADA` ou `falhou`, cole a saída e o
+   `<rótulo>.log` da célula **antes** de lançar a rodada.
+
+4. No `PI-1`, lançar a rodada e acompanhar:
+
+   ```bash
+   nohup edge/scripts/run_isolated_round.sh > outputs/device/rodada_final_sem_estresse.log 2>&1 &
+   tail -f outputs/device/rodada_final_sem_estresse.log     # Ctrl+C sai do tail e não para a rodada
+   ```
+
+   Cada célula escreve `[passada:n/total] <rótulo> ok <segundos> s <temperatura> °C`. O fim é a linha `fim=`.
+   Se a rodada parar no meio (queda de energia, por exemplo), relance o mesmo comando `nohup`: ela retoma.
+
+5. Depois de `fim=`, no `PI-1`, devolver o estado de antes:
+
+   ```bash
+   vcgencmd get_throttled; vcgencmd measure_temp
+   edge/scripts/platform_setup.sh restore
+   ```
+
+6. No **PC**, trazer os dados (sem `--delete`) e analisar (uns minutos de bootstrap, estimativa):
+
+   ```bash
+   rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device /home/william/Projetos/mqtt-dos-edge/outputs/paper_protocol/
+   uv run --package edge-bench python -m edge_bench.isolated_round analyze --out outputs/paper_protocol/device/rodada_final_sem_estresse
+   ```
+
+   A análise imprime uma linha por configuração e parte (p95, IC95%, meia-largura e se ela cabe em 1,0%; ΔPSS e pico).
+
+- **Se precisar parar a rodada:** `pkill -f run_isolated_round.sh; pkill -f edge_bench.isolated_round; pkill -f 'edge_bench.validation child'; pkill -f 'uvicorn --factory edge_bench.api'`, e depois o `restore`.
+
 ---
 
 ## Planejados (ainda não existem)
