@@ -1,0 +1,3 @@
+latency,hypervolume,reference_mcc,reference_p95_us,reference_delta_pss_mib,ideal_mcc,ideal_p95_us,ideal_delta_pss_mib
+em_processo,0.594651,0.859152,23363.056950,414.948242,1.000000,0.000000,0.000000
+http_loopback,0.516707,0.859152,26748.974100,414.948242,1.000000,0.000000,0.000000

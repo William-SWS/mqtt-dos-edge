@@ -25,8 +25,9 @@ RandomForest), do bundle conferido por hash (`outputs/paper_protocol/pi/bundle/c
   RandomForest em processo tem **10 processos** (decisão 189, explicada abaixo).
 - **Memória:** 200 de aquecimento e 2.000 chamadas por processo, 6 processos por modelo e 6 do modelo nulo.
 - **Quando:** de 2026-11-15 às 23:04 a 2026-11-16 às 01:42 (as três partes), mais a coleta extra da RandomForest em
-  2026-11-16. **136 células válidas, nenhuma descartada, `throttled` sempre `0x0`.** Temperatura de 61,8 a 73,5 °C nas
-  latências (registrada; não invalida, decisão 184).
+  2026-11-16. **136 células válidas, nenhuma descartada, `throttled` sempre `0x0`.** Temperatura de 55,5 a 73,5 °C nas
+  latências (antes e depois de cada processo) e de 71,1 a 74,0 °C na memória (registrada; não invalida, decisão 184;
+  detalhes em "Condições: temperatura e pico de memória").
 
 ## Como ler os números
 
@@ -86,11 +87,45 @@ de vez em quando um processo ~2% mais lento, o que é variação natural entre p
 **0,92%**. **A decisão de coletar mais veio depois de ver o dado** (como a regra previa); o artigo diz que só ela tem
 R = 10.
 
+## Condições: temperatura e pico de memória
+
+Figura: `figuras/2-temperatura-e-pico-de-memoria.png`. Tabela por parte e modelo: `condicoes.md`.
+
+**O que foi medido.** Nas latências, só a temperatura **antes e depois** de cada processo: elas rodaram sem o medidor
+ao lado (decisão 188), então não há amostras durante as chamadas nem pico de memória. Na memória, além do antes e
+depois, o medidor amostrou a temperatura **a cada segundo durante as chamadas** (6 a 46 amostras por processo), e o
+pico vem do contador do kernel.
+
+1. **A placa ficou quente e estável:** de 71,1 a 74,0 °C em toda a parte de memória e de 70,6 a 73,5 °C no HTTP.
+   `throttled` ficou `0x0` em todos os processos: a frequência nunca caiu.
+2. **A latência em processo teve os inícios mais frios:** 55,5 °C no processo 07 da RandomForest (o primeiro da
+   coleta extra de 2026-11-16, com a placa ainda fria) e 59,9 °C no processo 03 do QDA. Sem a coleta extra, o mínimo
+   é 59,9 °C.
+3. **A subida durante um processo é pequena:** mediana de −1,0 a +1,5 °C por modelo e parte; a maior foi +6,3 °C,
+   justamente no processo 07 da RandomForest (236 s de duração, partindo frio). Subidas negativas mostram que o sensor
+   anda em passos de ~0,5 °C e que a placa oscila sozinha.
+4. **A temperatura não mede o custo do modelo:** ela depende da ordem sorteada e da duração do processo, por isso não
+   entra no Pareto.
+5. **Pico de memória do processo (mediana de 6):** de 80,32 MiB (LDA) a 90,23 MiB (RandomForest); o modelo nulo tem
+   80,45 MiB. O Δpico contra o nulo vai de −0,13 MiB (LDA) a +9,78 MiB (RandomForest), com +3,27 MiB no
+   GradientBoosting; os outros ficam abaixo de 0,3 MiB. A diferença entre processos do mesmo modelo é de 0,09 a 0,20
+   MiB.
+
+**Legenda (pt):** (a) Temperatura da placa do rasp em cada parte da rodada, do mínimo ao máximo entre todos os
+processos de cada modelo: antes e depois de cada processo nas latências; antes, depois e durante as chamadas
+(amostrada a cada segundo) na memória. (b) Pico de memória do processo pelo contador do kernel, zerado depois do
+aquecimento: mediana de 6 processos (barra), mínimo e máximo (traço) e o Δ contra a mediana do modelo nulo.
+
+**Caption (en):** (a) Raspberry Pi board temperature in each part of the run, min to max over all processes of each
+model: before and after each process for the latency parts; before, after and during the calls (sampled every second)
+for the memory part. (b) Peak memory of the process from the kernel counter, reset after warm-up: median of 6
+processes (bar), min and max (tick) and Δ against the median of the null model.
+
 ## Limitações
 
 - **Só o regime isolado.** Sob estresse (CPU, memória e rede disputadas; ticket 20) a latência e a variação entre
   processos tendem a crescer; nada aqui vale para lá.
-- **Um rasp, uma noite, placa quente** (61,8 a 73,5 °C), sem ventoinha.
+- **Um rasp, uma noite, placa quente** (55,5 a 74,0 °C), sem ventoinha.
 - **Só 1 linha por chamada** e só os 7 modelos LowVariance; os 4 com seletor MutualInformation ficaram fora.
 - **O bloco de 29 foi calibrado em processo**, na árvore; no HTTP ele foi reusado sem calibração própria.
 - **A latência via HTTP é em loopback:** não inclui a rede real do gateway. O cliente roda no próprio rasp (núcleo 3),
@@ -108,6 +143,10 @@ R = 10.
 | `dados/<medição>_por_configuracao.csv` | estimativas, IC95% e meias-larguras (latência) ou medianas e amplitudes (memória) |
 | `dados/<medição>_por_processo.csv` | uma linha por processo: percentis, temperatura, `throttled`, segundos; ou PSS, pico e lacuna |
 | `gerar_tabelas.py` | lê a análise da pasta bruta e grava `dados/`, `tabelas.md` e a figura |
+| `figuras/2-temperatura-e-pico-de-memoria.png` | temperatura por parte e modelo e pico de memória (texto em inglês, 300 dpi, Okabe-Ito) |
+| `condicoes.md` | temperatura antes, depois e durante (memória) e pico, por parte e modelo, em pt-BR |
+| `dados/condicoes_por_processo.csv`, `dados/condicoes_por_modelo.csv` | as mesmas condições, por processo e resumidas |
+| `gerar_condicoes.py` | lê os dados brutos e `dados/memoria_por_processo.csv` e grava as condições e a figura 2 |
 | `outputs/paper_protocol/device/rodada_final_sem_estresse/` | **dados brutos** (git-ignorado): por célula `.cell.json`, `.result.json`, `.log` e, nas latências, `.npy` com as 10.000 durações em ns; na memória, `.resources.ndjson`; mais `ordem.json`, `plataforma.json`, `host.txt` e `resumo.json` |
 
 Reprodução, no PC:
