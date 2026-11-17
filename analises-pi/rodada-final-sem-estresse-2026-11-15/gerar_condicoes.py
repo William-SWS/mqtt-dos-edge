@@ -119,7 +119,7 @@ def figura(
                 baixo = min(baixo, linhas["temperatura_durante_min_c"].min())
                 alto = max(alto, linhas["temperatura_durante_max_c"].max())
             ax_t.plot([baixo, alto], [y, y], color=cor, linewidth=2.5, solid_capstyle="butt")
-            ax_t.text(alto + 0.3, y, f"{baixo:.1f}–{alto:.1f}", va="center", fontsize=7)
+            ax_t.text(alto + 0.3, y, f"{baixo:.1f}–{alto:.1f} °C", va="center", fontsize=7)
         ax_t.plot([], [], color=cor, linewidth=2.5, label=rotulo)
     ax_t.set_xlabel("Board temperature across all processes, min to max (°C)")
     ax_t.legend(loc="lower left", fontsize=8)
@@ -135,11 +135,11 @@ def figura(
         ax_p.text(
             r["pico_contador_mib_max"] + 0.3,
             i,
-            f"{r['pico_contador_mib_mediana']:.2f} (Δ {r['delta_pico_mib_mediana']:+.2f})",
+            f"{r['pico_contador_mib_mediana']:.2f} MiB (Δ {r['delta_pico_mib_mediana']:+.2f} MiB)",
             va="center",
             fontsize=7,
         )
-    ax_p.set_xlim(75, 96)
+    ax_p.set_xlim(75, 99)
     ax_p.set_xlabel(
         "Peak memory of the process, kernel counter (MiB);\nmedian, min–max and Δ vs null"
     )
