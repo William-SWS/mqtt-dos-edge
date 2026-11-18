@@ -909,11 +909,189 @@ Dois terminais: `PC` (em `/home/william/Projetos/mqtt-dos-edge`) e `PI-1` (`ssh 
 
 - **Se precisar parar a rodada:** `pkill -f run_isolated_round.sh; pkill -f edge_bench.isolated_round; pkill -f 'edge_bench.validation child'; pkill -f 'uvicorn --factory edge_bench.api'`, e depois o `restore`.
 
+### 13. Matriz de estresse: verificação de manipulação, níveis de carga, perfis de dispositivo, lotes e capacidade (`edge_bench.matrix`, `run_matrix.sh`)
+
+A bateria do ticket 20 (decisão 191): a latência de cada modelo sob **carga concorrente** e sob **perfis de dispositivo**,
+a varredura de lote e a **capacidade** em loop aberto. Usa o mesmo executor de células da entrada 11: processo novo
+num escopo `systemd-run --user --scope`, 1 thread, ordem sorteada (semente 42). Também valem R = 6 e o bloco de 29 nas
+latências. As 7 configurações LowVariance são lidas do **bundle**. O código só **mede** no rasp; a análise roda no PC.
+
+- **Código:** `edge/src/edge_bench/matrix.py` (orquestrador, filhos, descarte e análise), `stress.py` (níveis e perfis
+  declarados uma vez, estressores e publicador MQTT) e `loadgen.py` (loop aberto, fila e capacidade); testes em
+  `edge/tests/test_matrix.py` e `test_loadgen.py`; `edge/scripts/run_matrix.sh` roda as partes em sequência com
+  `--no-analyze`.
+- **As seis partes** (subcomando; pasta), na ordem do script:
+
+  | Parte | O que mede | Por processo | R |
+  |---|---|---|---|
+  | `verificacao-de-manipulacao` (`verificacao_de_manipulacao/`) | os dois canários em cada um dos 7 níveis; confere a ordem nos 5 sem MQTT e grava `verificacao_de_manipulacao.json`; **se não passar, o script para** | 200 chamadas de cada canário | 3 |
+  | `niveis-de-carga` (`niveis_de_carga/`) | latência B = 1 de cada modelo em cada nível, perfil sem limite | 200 + 10.000 chamadas, 25 de cada canário antes e depois | 6 |
+  | `perfis-de-dispositivo` (`perfis_de_dispositivo/`) | latência B = 1 de cada modelo em cada perfil (e a referência sem limite), sem carga | idem | 6 |
+  | `lotes-sem-carga` (`lotes_sem_carga/`) | latência com B = 32, 1.024 e 18.925, sem carga e sem limite | 2.000, 200 e 20 chamadas | 6 |
+  | `capacidade-em-processo` (`capacidade_em_processo/`) | varredura de taxa em loop aberto chamando o modelo direto | janelas de 10 s, 12 taxas de 10 a 20.000/s e 5 refinos | 3 |
+  | `capacidade-http-loopback` (`capacidade_http_loopback/`) | a mesma varredura via `POST /predict` (servidor novo no núcleo 2, cliente com 32 conexões no núcleo 3) | idem | 3 |
+
+- **Níveis** (nos núcleos 0 e 3): `sem-carga`; `cpu-dois-nucleos-50pct`; `cpu-dois-nucleos-100pct`;
+  `cpu-100pct-e-mqtt-130-msg-s` e `cpu-100pct-e-mqtt-2000-msg-s` (mais `mosquitto -p 18830` e o publicador
+  `python -m edge_bench.stress publish`); `cpu-100pct-e-1536-mib-ocupados`; `cpu-ram-banda-de-memoria-e-cartao`. **Perfis**
+  (propriedades do escopo): `sem-limite`; `um-nucleo-1024-mib` (`MemoryMax=1024M`); `meio-nucleo-512-mib`
+  (`CPUQuota=50%`, `MemoryMax=512M`); `um-quinto-de-nucleo-256-mib` (`CPUQuota=20%`, `MemoryMax=256M`).
+- **Rótulos:** `niveis_de_carga__LowVariance-SVM__cpu-dois-nucleos-100pct__sem-limite__lote1__processo03`,
+  `verificacao_de_manipulacao__sem-carga__processo01`, `capacidade_http_loopback__LowVariance-LDA__processo02`.
+- **Comandos:**
+
+  ```bash
+  nohup edge/scripts/run_matrix.sh > outputs/device/matriz_de_estresse.log 2>&1 &                 # no rasp, as seis partes
+  PARTS="niveis-de-carga" nohup edge/scripts/run_matrix.sh > outputs/device/matriz_niveis.log 2>&1 &   # no rasp, uma parte
+  uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/paper_protocol/device/matriz_de_estresse  # no PC
+  ```
+
+  Variáveis do script: `OUT` (`outputs/device/matriz_de_estresse`), `PARTS` e `EXTRA`. Opções: `--bundle`, `--out`,
+  `--config` (repetível), `--processes`, `--worker-cpus` (2), `--stress-cpus` (`0,3`), `--mqtt-port` (18830), `--settle`
+  (5 s), `--no-scope`, `--skip-platform-check` (só fora do rasp), `--no-analyze`; nos níveis e perfis, `--n-calls`,
+  `--warmup`, `--level`/`--profile` (repetíveis) e `--skip-manipulation-check` (usar é decisão nova); na verificação,
+  `--calls`; na capacidade, `--window`, `--rate-min`, `--rate-max`, `--rate-points`, `--refine-steps`, `--arrivals`
+  (`constante` ou `poisson`) e, via HTTP, `--client-cpu` (3), `--port` (8769) e `--connections` (32).
+- **Pré-requisitos:** os da entrada 10 e a condição de referência (`platform_setup.sh apply`); **`stress-ng` e
+  `mosquitto`** instalados, com o serviço `mosquitto` do sistema parado; o controlador **`cpu`** delegado ao usuário (as
+  cotas dos perfis dependem dele; a parte recusa começar sem ele).
+- **Descarte por regime** (decisão 191): **sem carga e sem limite**, a célula é descartada por uma falta de página
+  maior no laço medido ou por throttling. **Nas outras**, esses dois viram colunas de resposta. A subtensão descarta
+  sempre. A temperatura é só registrada. Uma célula descartada ou que falhou vira `<rótulo>.invalida.json` e é refeita
+  **uma vez**, no fim da parte. Um processo que morre duas vezes num perfil entra como `processos_que_nao_terminaram`.
+- **Saídas no rasp** (`outputs/device/matriz_de_estresse/`): `host.txt`; `verificacao_de_manipulacao.json`; por parte,
+  `ordem.json`, `plataforma.json`, `estressores/` (logs da última célula) e, por célula, `<rótulo>.cell.json` (sensores,
+  hora de início, validade, motivo, estressores vivos no fim, taxa MQTT obtida), `<rótulo>.result.json` (canários, faltas
+  de página; na capacidade, a curva) e, nas latências, `<rótulo>.npy` (durações em ns).
+- **Saídas da análise no PC:** `<parte>_por_condicao.csv` e `<parte>_por_processo.csv` nas três partes de latência (IC
+  do p50, p95, p99 e média; conferência da meia-largura do p95 contra 1,0%; `degradacao_p95` com IC95%; razões dos
+  canários; faltas de página, throttling e temperatura); `deriva_termica.csv`; `capacidade_*_por_configuracao.csv`
+  (mediana, mínimo e máximo, contra 2.035 e a faixa de 1.611 a 2.761) e `capacidade_*_curva.csv` (uma linha por taxa:
+  chegadas, concluídos, vazão, crescimento da fila, fila estável, percentis do tempo de resposta e, via HTTP, atraso do
+  cliente); `resumo.json`.
+- **O que NÃO cobre:** o fatorial completo (só um fator por vez); a memória sob estresse; os 4 modelos com seletor
+  MutualInformation; a figura de capacidade (sai depois, com os dados, numa pasta de `analises-pi/`).
+- **Estimativa de duração (conta minha, não medida):** verificação de alguns minutos; níveis ~6,5 h sem contar a
+  lentidão sob carga; perfis ~8,5 h; capacidade ~2 h nos dois modos (cada varredura levou ~3 min no PC); a varredura de
+  lote não foi estimada. Dá para dividir em noites com `PARTS`.
+- **Execuções no PC (teste, sem valor):** 2026-11-17, árvore, 1 processo, `lotes-sem-carga`, `capacidade-em-processo` e
+  `capacidade-http-loopback` pelo script, com escopo `systemd-run` real; as três terminaram `ok`. A
+  `verificacao-de-manipulacao` recusou começar sem `stress-ng` e `mosquitto`, como esperado. Nenhum número do PC entra
+  em tabela.
+- **Execuções no rasp:** 2026-11-18, só a `verificacao-de-manipulacao`, sem ventoinha, com `platform_setup.sh apply`
+  (um `apply` anterior sem `restore` fez o primeiro `apply` recusar; resolvido com `restore` e `apply`).
+  (1) Teste com árvore e 1 processo por nível (`matriz_de_estresse_teste/`), 00:30: `passou = False`. O canário de
+  memória passou (último nível 1,67× o sem carga); o de CPU ficou plano (0,95 a 0,96 nos níveis com carga) e o
+  processo do `sem-carga` caiu entre os mais lentos (~4,7% acima dos outros), quebrando a ordem relaxada: variação
+  entre processos, não efeito da carga. (2) Verificação real, 3 processos por nível (`matriz_de_estresse/`), 00:35:
+  `passou = False`. A placa foi de 65 a 84,2 °C; a partir da 6ª célula o `throttled` passou a `0x80000`, e várias
+  células terminaram com `0x80008` ou `0xe0008` (limite de temperatura ativo; frequência reduzida pelo firmware),
+  sem subtensão. O canário de CPU subiu nas células quentes (1,09 em `cpu-dois-nucleos-100pct`, 1,02 em
+  `cpu-100pct-e-1536-mib-ocupados`, 1,15 no último) e quebrou a ordem; o de memória passou de novo (1,64). Causa: 3
+  núcleos a 100% (2 do estressor e 1 do processo medido) em 1,8 GHz fixos, células emendadas e nenhuma ventoinha.
+  Os bits 16 a 19 do `throttled` só zeram com reboot, então depois da primeira ocorrência a regra "ligou durante a
+  célula" fica cega. **Nenhuma célula de modelo rodou;** a solução (resfriamento ou pausa entre células) espera
+  decisão da autora. Antes da próxima tentativa: reboot e renomear `matriz_de_estresse/` para não reaproveitar as
+  células desta.
+
+#### Roteiro para a autora (PC e rasp)
+
+Dois terminais: `PC` (em `/home/william/Projects/mqtt-dos-edge`) e `PI-1` (`ssh larces@100.97.210.57`, em
+`~/mqtt-dos-edge`). As partes rodam com `nohup`, então continuam se o SSH cair.
+
+1. No **PC**, levar o código novo (`edge/` inteiro; sem dependência Python nova, não precisa de `uv sync`):
+
+   ```bash
+   rsync -av --exclude __pycache__ edge larces@100.97.210.57:~/mqtt-dos-edge/
+   ```
+
+2. No `PI-1`, instalar as ferramentas dos estressores, parar o broker do sistema e conferir o controlador `cpu`:
+
+   ```bash
+   sudo apt install -y stress-ng mosquitto
+   sudo systemctl disable --now mosquitto
+   cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers   # precisa ter "cpu" e "memory"
+   ```
+
+   Se faltar `cpu`, pare e cole a saída: delegar o controlador é uma mudança no rasp que pede decisão.
+
+3. No `PI-1`, a condição de referência, como na entrada 12:
+
+   ```bash
+   cd ~/mqtt-dos-edge
+   pgrep -fa 'uvicorn|edge_bench|stress-ng|mosquitto' || echo "nada rodando ao lado"
+   edge/scripts/platform_setup.sh apply
+   vcgencmd get_throttled; vcgencmd measure_temp
+   ```
+
+4. No `PI-1`, **teste curto** (árvore, 1 processo, poucas chamadas, todas as partes; não é resultado, fica numa pasta à
+   parte):
+
+   ```bash
+   OUT=outputs/device/matriz_de_estresse_teste \
+     EXTRA="--config LowVariance__DecisionTree --processes 1" \
+     PARTS="verificacao-de-manipulacao" edge/scripts/run_matrix.sh
+   OUT=outputs/device/matriz_de_estresse_teste \
+     EXTRA="--config LowVariance__DecisionTree --processes 1 --n-calls 200 --warmup 20" \
+     PARTS="niveis-de-carga perfis-de-dispositivo" edge/scripts/run_matrix.sh
+   OUT=outputs/device/matriz_de_estresse_teste \
+     EXTRA="--config LowVariance__DecisionTree --processes 1 --window 2 --rate-points 4 --refine-steps 1" \
+     PARTS="capacidade-em-processo capacidade-http-loopback" edge/scripts/run_matrix.sh
+   ```
+
+   Esperado: a linha `verificação de manipulação: passou = True` e só `ok` nas células. Se a verificação não passar
+   ou aparecer `DESCARTADA`/`falhou`, cole a saída, o `verificacao_de_manipulacao.json` e o `<rótulo>.log` antes de seguir.
+
+5. No `PI-1`, lançar a matriz (ou uma parte por noite, com `PARTS`) e acompanhar:
+
+   ```bash
+   nohup edge/scripts/run_matrix.sh > outputs/device/matriz_de_estresse.log 2>&1 &
+   tail -f outputs/device/matriz_de_estresse.log     # Ctrl+C sai do tail e não para a matriz
+   ```
+
+   Relançar o mesmo comando depois de uma queda retoma de onde parou.
+
+6. Depois de `fim=`, no `PI-1`: `vcgencmd get_throttled; vcgencmd measure_temp; edge/scripts/platform_setup.sh restore`.
+
+7. No **PC**, trazer os dados (sem `--delete`) e analisar:
+
+   ```bash
+   rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device /home/william/Projects/mqtt-dos-edge/outputs/paper_protocol/
+   uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/paper_protocol/device/matriz_de_estresse
+   ```
+
+- **Se precisar parar:** `pkill -f run_matrix.sh; pkill -f 'edge_bench.matrix'; pkill -f 'uvicorn --factory edge_bench.api'; pkill stress-ng; pkill -f 'mosquitto -p 18830'; pkill -f 'edge_bench.stress publish'`, e depois o `restore`.
+
+#### Rodar sem ninguém olhando (2026-11-18, ainda não executado)
+
+Três coisas que o `nohup` não resolve e que precisam ser conferidas antes de deixar a matriz rodando com o SSH fechado:
+
+- **Linger do usuário.** Cada célula roda em `systemd-run --user --scope`, que depende do systemd do usuário. Sem linger,
+  ele pode ser encerrado quando o último SSH fecha, e daí em diante todas as células falham. Conferir com
+  `loginctl show-user larces -p Linger`; se der `Linger=no`, `sudo loginctl enable-linger larces` (mudança permanente
+  no rasp, decisão da autora).
+- **`/usr/sbin` no PATH.** O Debian instala o `mosquitto` em `/usr/sbin`, que pode não estar no PATH de um usuário
+  comum; aí a matriz recusa começar ("faltam ferramentas no PATH"). Os comandos abaixo acrescentam `/usr/sbin`.
+- **`sudo` sem terminal.** O `platform_setup.sh apply` usa `sudo`; num `ssh` com comando, só funciona com `ssh -t`.
+
+Teste de desconexão (com o teste curto do passo 4, numa pasta à parte): lançar com `nohup`, fechar o SSH na hora,
+voltar em ~10 min e conferir que o log termina em `fim=` sem `falhou`.
+
+Lançar de qualquer máquina com acesso SSH ao rasp, com as partes na ordem pedida (a verificação de manipulação vem
+antes e, se não passar, nada é medido; relançar o mesmo comando retoma de onde parou). O comando recusa se a matriz já
+estiver rodando e, se `platform_before.txt` existir (um `apply` sem `restore`, ou um relançamento depois de queda ou
+reboot), faz `restore` e `apply` de novo, porque o `apply` sozinho recusa quando o arquivo existe:
+
+```bash
+ssh -t larces@100.97.210.57 'cd ~/mqtt-dos-edge && if pgrep -f edge_bench.matrix > /dev/null; then echo "a matriz já está rodando"; exit 1; fi; { [ ! -e outputs/device/platform_before.txt ] || edge/scripts/platform_setup.sh restore; } && edge/scripts/platform_setup.sh apply && PARTS="verificacao-de-manipulacao niveis-de-carga perfis-de-dispositivo" setsid nohup bash -lc "PATH=\$PATH:/usr/sbin edge/scripts/run_matrix.sh" > outputs/device/matriz_de_estresse.log 2>&1 < /dev/null & sleep 5; tail -3 outputs/device/matriz_de_estresse.log'
+ssh larces@100.97.210.57 'tail -5 ~/mqtt-dos-edge/outputs/device/matriz_de_estresse.log; vcgencmd measure_temp; vcgencmd get_throttled'   # acompanhar
+```
+
 ---
 
 ## Planejados (ainda não existem)
 
-Previstos nos tickets 20 a 22, **sem código**. Quando forem escritos, passam para a seção "Scripts":
-`loadgen.py`, `matrix.py`, `stress.py` e `edge/scripts/run_matrix.sh` (20); `extract.py` (22).
+Previsto no ticket 22, **sem código**. Quando for escrito, passa para a seção "Scripts": `extract.py`. Os do ticket
+20 já existem (entrada 13).
 
 

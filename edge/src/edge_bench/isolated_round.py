@@ -172,6 +172,42 @@ def wait_for_health(  ## Espera o `/health` do servidor responder (ele confere o
     raise RuntimeError("o servidor não respondeu a tempo")
 
 
+def start_server(  ## Sobe um servidor novo (1 worker, no núcleo pedido) com o bundle e o modelo dados.
+    bundle: Path, model: str, port: int, server_cpu: str | None
+) -> subprocess.Popen:
+    taskset = ["taskset", "-c", server_cpu] if server_cpu else []
+    return subprocess.Popen(
+        [
+            *taskset, sys.executable, "-m", "uvicorn", "--factory", "edge_bench.api:app_from_env",
+            "--workers", "1", "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning",
+        ],
+        env=os.environ | {"EDGE_BUNDLE": str(bundle), "EDGE_MODEL": model},
+    )  # fmt: skip
+
+
+def stop_server(  ## Derruba o servidor com SIGTERM e, se ele não sair em 30 s, com SIGKILL.
+    server: subprocess.Popen,
+) -> None:
+    server.terminate()
+    try:
+        server.wait(30)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait()
+
+
+def connect_and_check(  ## Espera o servidor, lê o `/meta` e confere que todos os conjuntos de threads têm 1 thread.
+    port: int, server: subprocess.Popen
+) -> tuple[http.client.HTTPConnection, dict, list[int]]:
+    conn = wait_for_health(port, server)
+    conn.request("GET", "/meta")
+    meta = json.loads(conn.getresponse().read())
+    threads = sorted({pool["num_threads"] for pool in meta["threadpool_info"]})
+    if threads not in ([], [1]):
+        raise RuntimeError(f"o /meta mostra threads {threads}; esperado só 1")
+    return conn, meta, threads
+
+
 def http_latency(  ## Sobe um servidor novo, mede `/predict` com 1 linha por chamada (um pedido por vez, conexão persistente) e confere as predições.
     bundle: Path,
     model: str,
@@ -191,23 +227,11 @@ def http_latency(  ## Sobe um servidor novo, mede `/predict` com 1 linha por cha
         "X-Rows": "1",
         "X-Cols": str(X.shape[1]),
     }
-    taskset = ["taskset", "-c", server_cpu] if server_cpu else []
-    server = subprocess.Popen(
-        [
-            *taskset, sys.executable, "-m", "uvicorn", "--factory", "edge_bench.api:app_from_env",
-            "--workers", "1", "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning",
-        ],
-        env=os.environ | {"EDGE_BUNDLE": str(bundle), "EDGE_MODEL": model},
-    )  # fmt: skip
+    server = start_server(bundle, model, port, server_cpu)
     if client_cpu:
         os.sched_setaffinity(0, {int(client_cpu)})
     try:
-        conn = wait_for_health(port, server)
-        conn.request("GET", "/meta")
-        meta = json.loads(conn.getresponse().read())
-        threads = sorted({pool["num_threads"] for pool in meta["threadpool_info"]})
-        if threads not in ([], [1]):
-            raise RuntimeError(f"o /meta mostra threads {threads}; esperado só 1")
+        conn, meta, threads = connect_and_check(port, server)
         durations = np.empty(len(bodies), dtype="int64")
         answers, statuses = [], set()
         for i, body in enumerate(bodies):
@@ -220,12 +244,7 @@ def http_latency(  ## Sobe um servidor novo, mede `/predict` com 1 linha por cha
             answers.append(data)
         conn.close()
     finally:
-        server.terminate()
-        try:
-            server.wait(30)
-        except subprocess.TimeoutExpired:
-            server.kill()
-            server.wait()
+        stop_server(server)
     if statuses != {200}:
         raise RuntimeError(f"/predict respondeu com status {sorted(statuses)}")
     got = np.frombuffer(b"".join(answers[warmup:]), dtype="int8")
@@ -400,13 +419,14 @@ def analyze_memory(  ## Por processo, PSS, USS, pico do contador e máximo amost
     return configs, processes
 
 
-def write_csv(  ## Grava as linhas num CSV com o cabeçalho da primeira; não grava nada se não há linhas.
+def write_csv(  ## Grava as linhas num CSV com todas as colunas que aparecem, na ordem em que aparecem (vazio onde a linha não tem a coluna); não grava nada se não há linhas.
     path: Path, rows: list[dict]
 ) -> None:
     if not rows:
         return
+    columns = list(dict.fromkeys(key for row in rows for key in row))
     with path.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
         writer.writerows(rows)
 

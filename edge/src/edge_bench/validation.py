@@ -1,7 +1,7 @@
 ## Validação do protocolo de medição no dispositivo: planos dos experimentos, execução em processos novos, regras de decisão e calibração do intervalo de confiança.
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import csv
 import itertools
 import json
@@ -310,6 +310,7 @@ class Cell(NamedTuple):  ## Uma célula planejada.
     cpus: str | None = None
     sampler: bool = False
     module: str = "edge_bench.validation"
+    properties: tuple[str, ...] = ()
 
 
 def short_name(  ## O nome de uma configuração sem o separador duplo, para os rótulos.
@@ -467,6 +468,7 @@ def command_for(  ## A linha de comando do filho: o escopo do systemd, os núcle
     command = []
     if scope:
         command += ["systemd-run", "--user", "--scope", "--quiet", "-p", "MemoryAccounting=yes"]
+        command += [arg for prop in cell.properties for arg in ("-p", prop)]
     if cell.cpus:
         command += ["taskset", "-c", cell.cpus]
     return [
@@ -504,6 +506,7 @@ def run_cell(  ## Roda uma célula num processo novo (com o amostrador ao lado, 
     sampler_cpu: str | None = "1",
     interval_s: float = 1.0,
     timeout_s: float = 3600,
+    judge: Callable[[dict], tuple[bool, str]] | None = None,
 ) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     prefix = out_dir / cell.label
@@ -548,7 +551,6 @@ def run_cell(  ## Roda uma célula num processo novo (com o amostrador ao lado, 
     result_file = sibling(prefix, ".result.json")
     result = json.loads(result_file.read_text()) if result_file.exists() else None
     ok = worker.returncode == 0 and result is not None
-    valid, reason = throttled_status(before["throttled"], after["throttled"])
     record = {
         "label": cell.label,
         "child": cell.child,
@@ -557,13 +559,17 @@ def run_cell(  ## Roda uma célula num processo novo (com o amostrador ao lado, 
         "sampler": cell.sampler and watcher is not None,
         "returncode": worker.returncode,
         "ok": ok,
-        "valid": valid,
-        "motivo": reason,
         "before": before,
         "after": after,
+        "started": started,
         "seconds": round(time.time() - started, 1),
         "result": result,
     }
+    if judge is None:
+        valid, reason = throttled_status(before["throttled"], after["throttled"])
+    else:
+        valid, reason = judge(record)
+    record |= {"valid": valid, "motivo": reason}
     done.write_text(json.dumps(record, indent=1))
     return record
 
