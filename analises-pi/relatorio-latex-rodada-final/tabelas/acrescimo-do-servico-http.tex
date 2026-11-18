@@ -1,0 +1,17 @@
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrrrrrr}
+\toprule
+Modelo & $\Delta$p50 & $\Delta$p95 & $\Delta$p99 & $\Delta$média & \makecell{$\Delta$p95 / p95\\em processo} & \makecell{Meia-largura do p95\\(processo / HTTP)} \\
+\midrule
+DecisionTree & 3.416 & 3.489 & 3.567 & 3.424 & 95\% & 0,69\% / 0,35\% \\
+LDA & 3.434 & 3.501 & 3.591 & 3.446 & 82\% & 0,77\% / 0,69\% \\
+GradientBoosting & 3.322 & 3.402 & 3.526 & 3.331 & 78\% & 0,49\% / 0,28\% \\
+GaussianNB & 3.423 & 3.456 & 3.765 & 3.432 & 57\% & 0,44\% / 0,52\% \\
+QDA & 3.410 & 3.472 & 3.673 & 3.424 & 57\% & 0,77\% / 0,34\% \\
+SVM & 3.329 & 3.367 & 3.645 & 3.344 & 49\% & 0,63\% / 0,06\% \\
+RandomForest & 3.356 & 3.386 & 4.119 & 3.381 & 14\% & 0,92\% / 0,22\% \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}

@@ -1,0 +1,21 @@
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{llrlrrrcc}
+\toprule
+Nível & Candidata & $\Delta$MCC & IC95\% & P(pior) & \makecell{McNemar\\$p$} & \makecell{Holm\\$p$} & \makecell{Equivalente\\no teste} & Diverge \\
+\midrule
+seletor & ANOVA & \textminus{}0,0221 & [\textminus{}0,0593; \textminus{}0,0135] & 1,000 & 1,4e\textminus{}30 & 6,9e\textminus{}30 & não & não \\
+seletor & ExtraTrees & \textminus{}0,0004 & [\textminus{}0,0023; 0,0002] & 0,000 & 2,9e\textminus{}01 & 5,8e\textminus{}01 & sim & não \\
+seletor & Lasso & \textminus{}0,0006 & [\textminus{}0,0030; \textminus{}0,0000] & 0,000 & 7,0e\textminus{}02 & 2,1e\textminus{}01 & sim & não \\
+seletor & LinearSVC & \textminus{}0,0013 & [\textminus{}0,0067; 0,0002] & 0,068 & 1,2e\textminus{}02 & 4,7e\textminus{}02 & não & sim \\
+seletor & MutualInformation & \textminus{}0,0001 & [\textminus{}0,0007; 0,0000] & 0,000 & 1,0e+00 & 1,0e+00 & sim & não \\
+família & RandomForest & \textminus{}0,0002 & [\textminus{}0,0020; 0,0013] & 0,000 & 8,1e\textminus{}01 & 8,1e\textminus{}01 & sim & não \\
+família & DecisionTree & \textminus{}0,0019 & [\textminus{}0,0089; 0,0000] & 0,155 & 1,3e\textminus{}02 & 2,7e\textminus{}02 & não & não \\
+família & SVM & \textminus{}0,0900 & [\textminus{}0,1794; \textminus{}0,0668] & 1,000 & 2,6e\textminus{}181 & 7,8e\textminus{}181 & não & não \\
+família & LDA & \textminus{}0,0914 & [\textminus{}0,1809; \textminus{}0,0679] & 1,000 & 1,3e\textminus{}185 & 5,3e\textminus{}185 & não & não \\
+família & QDA & \textminus{}0,0925 & [\textminus{}0,1827; \textminus{}0,0688] & 1,000 & 8,2e\textminus{}189 & 4,1e\textminus{}188 & não & não \\
+família & GaussianNB & \textminus{}0,0989 & [\textminus{}0,2008; \textminus{}0,0720] & 1,000 & 4,1e\textminus{}202 & 2,4e\textminus{}201 & não & não \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}

@@ -1,0 +1,18 @@
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrrrrrc}
+\toprule
+Modelo & Processos & Amostras & \makecell{Núcleo mais\\ocupado: pico} & \makecell{Núcleo:\\mediana} & \makecell{Núcleo:\\mínimo} & \makecell{CPU do cgroup\\(\% de 1 núcleo)} \\
+\midrule
+DecisionTree & 6 & 66 & 100,0 & 100,0 & 100,0 & 99,94--99,95 \\
+LDA & 6 & 72 & 100,0 & 100,0 & 100,0 & 99,94--99,95 \\
+GradientBoosting & 6 & 72 & 100,0 & 100,0 & 100,0 & 99,95--99,95 \\
+GaussianNB & 6 & 96 & 100,0 & 100,0 & 100,0 & 99,94--99,95 \\
+QDA & 6 & 96 & 100,0 & 100,0 & 100,0 & 99,93--99,95 \\
+SVM & 6 & 108 & 100,0 & 100,0 & 100,0 & 99,94--99,95 \\
+RandomForest & 6 & 321 & 100,0 & 100,0 & 100,0 & 99,95--99,95 \\
+modelo nulo & 6 & 54 & 100,0 & 100,0 & 100,0 & 99,95--99,96 \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}

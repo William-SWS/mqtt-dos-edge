@@ -1,0 +1,16 @@
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrlrrrrrc}
+\toprule
+Modelo & k & \makecell{Seletor\\(CV)} & \makecell{MCC\\CV} & \makecell{MCC\\validação} & \makecell{$\Delta$ à\\finalista} & P(pior) & P(ROPE) & Candidata \\
+\midrule
+GradientBoosting & 3 & ANOVA & 0,9348 & 0,9277 & \textminus{}0,0165 & 0,921 & 0,067 & não \\
+GradientBoosting & 5 & MutualInformation & 0,9533 & 0,9442 & +0,0000 & 0,000 & 1,000 & sim \\
+GradientBoosting & 8 & MutualInformation & 0,9534 & 0,9442 & +0,0000 & 0,000 & 1,000 & sim \\
+RandomForest & 3 & ANOVA & 0,9340 & 0,9285 & \textminus{}0,0157 & 0,910 & 0,077 & não \\
+RandomForest & 5 & MutualInformation & 0,9540 & 0,9443 & +0,0001 & 0,000 & 1,000 & sim \\
+RandomForest & 8 & MutualInformation & 0,9543 & 0,9439 & \textminus{}0,0002 & 0,000 & 1,000 & sim \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}

@@ -1,0 +1,16 @@
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lcccccccrc}
+\toprule
+Seletor & \makecell{Usa\\rótulo} & Campos & \makecell{Dissector\\MQTT} & Estado & Nogueira & \makecell{Jaccard\\mínimo} & Instável & Equivalente & Escolhido \\
+\midrule
+LowVariance & não & 11 & 9 & 3 & 1,000 & 1,000 & não & 7 de 7 & 7 \\
+ANOVA & sim & 11 & 10 & 0 & 0,884 & 0,833 & não & 4 de 7 & 0 \\
+MutualInformation & sim & 11 & 9 & 2 & 0,767 & 0,833 & não & 7 de 7 & 0 \\
+Lasso & sim & 11 & 9 & 2 & 0,622 & 0,692 & sim & 7 de 7 & 0 \\
+LinearSVC & sim & 11 & 9 & 3 & 0,884 & 0,833 & não & 6 de 7 & 0 \\
+ExtraTrees & sim & 11 & 9 & 1 & 0,884 & 0,833 & não & 7 de 7 & 0 \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}

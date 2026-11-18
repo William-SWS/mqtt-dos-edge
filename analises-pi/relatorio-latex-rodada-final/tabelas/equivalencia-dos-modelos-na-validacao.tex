@@ -1,0 +1,17 @@
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lrrrrc}
+\toprule
+Modelo (LowVariance) & MCC validação & $\Delta$ ao melhor & P(pior) & P(ROPE) & Equivalente \\
+\midrule
+GradientBoosting & 0,9442 & +0,0000 & 0,000 & 1,000 & sim \\
+RandomForest & 0,9442 & \textminus{}0,0000 & 0,000 & 1,000 & sim \\
+DecisionTree & 0,9400 & \textminus{}0,0042 & 0,267 & 0,733 & não \\
+SVM & 0,8684 & \textminus{}0,0757 & 1,000 & 0,000 & não \\
+LDA & 0,8661 & \textminus{}0,0781 & 1,000 & 0,000 & não \\
+QDA & 0,8649 & \textminus{}0,0792 & 1,000 & 0,000 & não \\
+GaussianNB & 0,8609 & \textminus{}0,0832 & 1,000 & 0,000 & não \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}

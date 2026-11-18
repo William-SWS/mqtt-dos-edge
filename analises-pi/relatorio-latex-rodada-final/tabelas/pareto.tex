@@ -1,0 +1,17 @@
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{lccllrr}
+\toprule
+Modelo & Fronteira & P(fronteira) & \makecell{Robusto\\(P $\geq$ 0,5)} & $\varepsilon$-dominado por & \makecell{Contribuição ao HV\\em processo} & \makecell{Contribuição ao HV\\via HTTP} \\
+\midrule
+DecisionTree & sim & 1,000 & sim & --- & 0,0248 & 0,0196 \\
+LDA & sim & 1,000 & sim & DecisionTree & 0,0000 & 0,0000 \\
+GradientBoosting & sim & 0,979 & sim & DecisionTree & 0,0111 & 0,0097 \\
+GaussianNB & não & 0,086 & não & DecisionTree, LDA, QDA & 0,0000 & 0,0000 \\
+QDA & não & 0,002 & não & DecisionTree, LDA & 0,0000 & 0,0000 \\
+SVM & sim & 0,847 & sim & DecisionTree, LDA, QDA & 0,0000 & 0,0000 \\
+RandomForest & não & 0,317 & não & DecisionTree, GradientBoosting & 0,0000 & 0,0000 \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}

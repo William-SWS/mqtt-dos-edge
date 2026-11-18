@@ -1,0 +1,493 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazilian]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{makecell}
+\usepackage{adjustbox}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figuras/}{../pareto-final-2026-11-16/figuras/}{../rodada-final-sem-estresse-2026-11-15/figuras/}{../validacao-do-metodo-de-medicao-2026-11-15/figuras/}}
+\input{valores.tex}
+\newcommand{\tabelagerada}[1]{\input{tabelas/#1.tex}}
+\setlength{\parskip}{0.4em}
+\setlength{\parindent}{0pt}
+
+\begin{document}
+
+% ======================================================================
+\section{Cenário e protocolo}
+
+O problema é detectar pacotes de negação de serviço (DoS) em tráfego MQTT. Os dados são do \emph{MQTT Under Attack
+Dataset}, um testbed com um broker MQTT e clientes legítimos e atacantes; cada linha é um pacote, rotulado
+\texttt{DoS} ou normal. A classe positiva é \texttt{DoS}. O classificador roda num gateway de borda, um Raspberry Pi 4
+(daqui em diante, ``rasp''), que recebe as features de um pacote e devolve o veredito.
+
+\textbf{Divisão por fluxo.} Os \nTotalPacotes{} pacotes são divididos em ajuste, validação e teste (60/20/20)
+\emph{por fluxo}: todos os pacotes de uma conexão ficam na mesma parte (Tabela~\ref{tab:particoes}). Dividir por pacote
+poria pacotes quase idênticos do mesmo fluxo dos dois lados e inflaria as métricas. O teste tem \nTestePacotes{}
+pacotes (\nTesteDoS{} DoS, \pctTesteDoS\%; \nTesteNormal{} normais) em \nTesteFluxos{} fluxos. Os fluxos têm tamanhos
+muito desiguais, e o número efetivo de fluxos (de Kish) do teste é \nTesteEfetivo.
+
+\begin{table}[H]
+\centering
+\caption{Partes da divisão por fluxo.}
+\label{tab:particoes}
+\tabelagerada{particoes}
+\end{table}
+
+\textbf{Features.} Há três features temporais calculadas sem o rótulo: tempo desde o pacote anterior do mesmo fluxo
+(\texttt{flow\_time\_delta}), desde o PUBLISH anterior do mesmo fluxo (\texttt{publish\_gap}) e desde o CONNECT
+anterior do mesmo IP de origem (\texttt{connect\_gap}; cada conexão TCP tem um só CONNECT). As demais vêm do
+cabeçalho do quadro e do dissector MQTT. O seletor LowVariance, usado em todo o rasp, fica com \kLowVariance{} campos:
+\camposLowVariance.
+
+\textbf{Modelos e \texttt{Pipeline}.} São \nModelos{} modelos: LDA, QDA, GaussianNB, DecisionTree, RandomForest,
+GradientBoosting e SVM, com hiperparâmetros escolhidos pelo Optuna (\nTrials{} tentativas, validação cruzada agrupada
+por fluxo dentro da parte de ajuste). Cada modelo salvo é um \texttt{Pipeline} do scikit-learn (\versaoSklearn) que
+recebe as features brutas: imputação com 0 e indicador de ausência, escala padrão (LDA, QDA e SVM) e calibração
+sigmoide (QDA, GaussianNB e SVM) ficam dentro dele. Nada é imputado antes da divisão.
+
+\textbf{Métrica e incerteza.} A métrica principal é o MCC (coeficiente de correlação de Matthews). Ele usa as quatro
+células da matriz de confusão, não premia um classificador que acerta só a classe mais comum e resume a qualidade num
+número que serve para escolher modelos e montar o Pareto. Todo IC95\% de qualidade vem de bootstrap que sorteia
+\emph{fluxos inteiros} com reposição, porque pacotes do mesmo fluxo são correlacionados. Como referência, a regra
+``é MQTT'' (DoS se o pacote for MQTT) tem MCC de \mccRegraMQTT{} no teste.
+
+% ======================================================================
+\section{Por que o seletor LowVariance}
+
+Foram comparados \nSeletores{} seletores: LowVariance (filtro por variância, sem rótulo), ANOVA, MutualInformation,
+Lasso, LinearSVC e ExtraTrees. Os supervisionados escolhem o mesmo número de campos do LowVariance ($k =
+\kLowVariance$). Cada uma das 42 combinações seletor $\times$ modelo foi ajustada e medida na \emph{validação}; o
+teste só entra no fim, para confirmar.
+
+\textbf{Regra fixada antes dos resultados.} Por modelo, em ordem: (1) ficam os seletores equivalentes ao melhor, isto
+é, com P(pior que o melhor por mais de 0,005 de MCC) $\leq$ 0,05; (2) entre eles, prefere-se o que não usa o rótulo;
+(3) depois, o de menos campos distintos; (4) depois, o de menos campos que exigem o dissector MQTT ou estado; (5) por
+fim, o mais estável (índice de Nogueira). A comparação é um bootstrap pareado por fluxo (\nBootSeletor{} reamostras) do
+$\Delta$MCC entre dois seletores nas mesmas linhas, com região de equivalência prática (ROPE) de $\pm$0,005. As
+``probabilidades'' P(pior) e P(ROPE) são frações das reamostras, não probabilidades bayesianas.
+
+\textbf{(a) O seletor quase não explica a variação do MCC.} Na grade de 42 MCCs de validação
+(Figura~\ref{fig:mcc-grade}), o modelo explica \varModelo\% da soma de quadrados, o seletor \varSeletor\% e a
+interação \varInteracao\% (Figura~\ref{fig:variancia}). Com um valor por célula, a decomposição é descritiva, não um
+teste. Restrita às três árvores, o seletor passa a explicar \varArvoresSeletor\%, porque ali os modelos quase empatam e
+a ANOVA fica de \anovaDeltaMin{} a \anovaDeltaMax{} abaixo do melhor seletor (P(pior) de \anovaPiorMin{} a
+\anovaPiorMax). Sem a ANOVA, os outros cinco seletores ficam a no máximo \outrosArvoresAmplitude{} de MCC entre si em
+cada árvore. Pela ROPE, só \nForaEquivalencia{} das 42 combinações ficam fora da equivalência: \foraEquivalencia{}
+(Figura~\ref{fig:delta-seletor}).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\linewidth]{mcc-na-validacao-por-seletor-e-modelo}
+\caption{MCC na validação para cada seletor e modelo. As colunas (modelos) variam muito mais que as linhas (seletores).}
+\label{fig:mcc-grade}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{variancia-do-mcc-explicada-por-modelo-e-seletor}
+\caption{Parte da soma de quadrados do MCC de validação explicada pelo modelo, pelo seletor e pela interação, com os
+7 modelos e só com as árvores.}
+\label{fig:variancia}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{diferenca-de-mcc-para-o-melhor-seletor-de-cada-modelo}
+\caption{$\Delta$MCC de validação de cada seletor para o melhor seletor do mesmo modelo. A faixa cinza é a ROPE
+($\pm$0,005); ``X'' marca combinação fora da equivalência; contorno preto marca o LowVariance.}
+\label{fig:delta-seletor}
+\end{figure}
+
+\textbf{(b) A regra escolhe o LowVariance por não usar o rótulo.} O LowVariance é equivalente ao melhor nos 7 modelos
+e é o único seletor sem rótulo, então a regra o escolhe nas \nFamiliasLowVariance{} famílias já no critério 2
+(Tabela~\ref{tab:seletores}). O critério 3 (menor conjunto) não chega a ser usado: por construção, todos os conjuntos
+têm \kLowVariance{} campos. O LowVariance também não é o mais barato em estado: usa as \estadoLowVariance{} features
+temporais, e a ANOVA nenhuma. A vantagem dele é não depender do rótulo para escolher campos.
+
+\begin{table}[H]
+\centering
+\caption{Critérios da regra por seletor. ``Dissector MQTT'' e ``Estado'' contam campos; ``Equivalente'' conta os
+modelos em que o seletor é equivalente ao melhor; ``Escolhido'' conta os modelos em que a regra o escolheu.}
+\label{tab:seletores}
+\tabelagerada{seletores-criterios-da-regra}
+\end{table}
+
+\textbf{(c) Estabilidade da seleção.} Cada seletor foi refeito nas \nDobras{} dobras da parte de ajuste
+(Figura~\ref{fig:estabilidade}). O LowVariance devolve o mesmo conjunto em todas (Nogueira e Jaccard mínimo iguais a
+1). ANOVA, LinearSVC e ExtraTrees têm Nogueira de \nogueiraANOVA, MutualInformation \nogueiraMI{} e Lasso
+\nogueiraLasso. O Lasso é o único marcado como instável (Jaccard mínimo \jaccardLasso{} $<$ \limiteInstavel).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{estabilidade-da-selecao-por-seletor}
+\caption{Estabilidade da seleção em \nDobras{} dobras da parte de ajuste: índice de Nogueira e Jaccard mínimo contra o conjunto
+escolhido com a parte inteira. A linha tracejada é o limite de instabilidade.}
+\label{fig:estabilidade}
+\end{figure}
+
+\textbf{Escolha do modelo, orçamento e sementes.} Com o LowVariance, só GradientBoosting e RandomForest são
+equivalentes ao melhor na validação (MCC \mccValFinalista); a DecisionTree fica \arvoreDeltaVal{} abaixo, com P(pior)
+de \arvorePiorVal{} (Tabela~\ref{tab:equivalencia}). Com orçamentos menores, o seletor de cada $k$ é escolhido na
+validação cruzada do ajuste e só ele é medido na validação: com $k = 5$ e $k = 8$, a MutualInformation é equivalente às
+finalistas; com $k = 3$, a ANOVA fica de \orcKtresDeltaMin{} a \orcKtresDeltaMax{} abaixo
+(Tabela~\ref{tab:orcamento}). Com \sensSementes{} sementes do split, a RandomForest tem o maior MCC em
+\sensVitoriasRF{} e o GradientBoosting em \sensVitoriasGB{} (Tabela~\ref{tab:sementes}).
+
+\begin{table}[H]
+\centering
+\caption{Equivalência dos modelos com LowVariance na validação, contra o de maior MCC.}
+\label{tab:equivalencia}
+\tabelagerada{equivalencia-dos-modelos-na-validacao}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Orçamento reduzido de campos para as duas finalistas: o seletor supervisionado de maior MCC na validação
+cruzada para cada $k$, medido na validação contra a finalista.}
+\label{tab:orcamento}
+\tabelagerada{orcamento-reduzido}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Sensibilidade à semente do split: MCC de validação das finalistas com LowVariance.}
+\label{tab:sementes}
+\tabelagerada{sensibilidade-a-sementes}
+\end{table}
+
+\textbf{(d) O teste só confirma.} No teste, o mesmo bootstrap pareado compara com LowVariance + GradientBoosting cada
+outro seletor (com GradientBoosting) e cada outro modelo (com LowVariance), com McNemar exato e correção de Holm como
+segundo olhar (Tabela~\ref{tab:confirmacao}, Figura~\ref{fig:confirmacao}). Das \nConfirmacoes{} comparações,
+\nConcordam{} dão o mesmo veredito de equivalência que na validação. A exceção é o \divergeSeletor: P(pior) de
+\divergePior{} no teste, com IC95\% de [\divergeLow; \divergeHigh] e Holm $p$ = \divergeHolm. A escolha não foi refeita:
+refazer depois de ver o teste anularia a confirmação, e o \divergeSeletor{} usa o rótulo, então perderia no critério 2
+de qualquer forma.
+
+\begin{table}[H]
+\centering
+\caption{Confirmação no teste contra LowVariance + GradientBoosting. No nível ``seletor'', a candidata é o seletor
+indicado com GradientBoosting; no nível ``família'', o modelo indicado com LowVariance. ``Diverge'' marca veredito de
+equivalência diferente do da validação.}
+\label{tab:confirmacao}
+\tabelagerada{confirmacao-no-teste}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{confirmacao-no-teste-diferencas-de-mcc}
+\caption{$\Delta$MCC no teste com IC95\% (bootstrap de fluxos inteiros) contra LowVariance + GradientBoosting. A faixa
+cinza é a ROPE.}
+\label{fig:confirmacao}
+\end{figure}
+
+% ======================================================================
+\section{Condições da medição no rasp}
+
+Só os 7 modelos com LowVariance foram medidos no rasp; as variantes com MutualInformation não. A rodada mediu, em
+partes separadas, a latência em processo, a latência via HTTP em loopback e a memória.
+
+\begin{itemize}\itemsep0em
+  \item \textbf{Regime isolado, sem estresse:} desktop desligado, governor \texttt{performance} nos quatro núcleos,
+        interrupções de rede no núcleo 0, nada rodando ao lado. Kernel \kernel.
+  \item \textbf{Sem carga concorrente, sem MQTT, sem limites de recurso (CPU ou memória) e sem rede real.} Na medição
+        via HTTP, cliente e servidor estão no próprio rasp (loopback); a rede do gateway não entra no número.
+  \item Cada medição é um \textbf{processo novo}, num escopo do systemd, preso a 1 núcleo e com 1 thread (BLAS e
+        OpenMP conferidos em cada célula). Ordem das células sorteada.
+  \item \textbf{Latência:} lote de 1 linha por chamada (B = 1), \aquecimentoProc{} chamadas de aquecimento e
+        \chamadasProc{} medidas por processo, 6 processos por modelo (RandomForest em processo: \processosRF). Em
+        processo, o programa chama o \texttt{predict} direto; via HTTP, um cliente no núcleo 3 manda um
+        \texttt{POST /predict} binário por vez ao servidor no núcleo 2, numa conexão persistente. A latência foi
+        medida \emph{sem} o medidor de memória ao lado.
+  \item \textbf{Memória:} \aquecimentoMem{} chamadas de aquecimento e \chamadasMem{} chamadas por processo, 6
+        processos por modelo e 6 do modelo nulo (mesmo imputador e um classificador que responde sempre a mesma classe).
+  \item \nCelulas{} células válidas, nenhuma descartada; o registrador \texttt{throttled} ficou \texttt{0x0} em todas
+        (a frequência nunca caiu).
+\end{itemize}
+
+\textbf{IC da latência.} O IC95\% de p50, p95, p99 e média vem de bootstrap em dois níveis (\nBootLatencia{}
+reamostras): sorteiam-se os processos e, dentro de cada um, blocos de \bloco{} chamadas consecutivas, porque chamadas
+vizinhas são autocorrelacionadas e sortear chamadas soltas estreitaria o IC. No p95, o intervalo final é a união desse
+bootstrap com o IC-t dos p95 de cada processo, que pesa a variação entre processos. O limite fixado antes de medir era
+meia-largura do p95 $\leq$ \limiteMeiaLargura\%.
+
+% ======================================================================
+\section{Resultados}
+
+\subsection{Qualidade por modelo}
+
+As três árvores têm MCC de teste de \mccArvore{} a \mccMelhor; os outros quatro ficam perto do MCC da regra ``é
+MQTT'' (\mccRegraMQTT), com pelo menos \fnOutrosMin{} falsos negativos, contra no máximo \fnArvoresMax{} das árvores
+(Tabela~\ref{tab:qualidade}, Figuras~\ref{fig:mcc} e~\ref{fig:erros}). Os ICs do MCC têm meia-largura de
+\mccMeiaLarguraMin{} a \mccMeiaLarguraMax, porque o teste tem só \nTesteEfetivo{} fluxos efetivos. Recall, FPR e
+acurácia não têm IC calculado (não medido).
+
+\begin{table}[H]
+\centering
+\caption{Qualidade no teste dos 7 modelos com LowVariance (\nTestePacotes{} pacotes). FPR é a taxa de falsos
+positivos entre os pacotes normais.}
+\label{tab:qualidade}
+\tabelagerada{qualidade-no-teste}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{mcc-e-f1-macro-no-teste-por-modelo}
+\caption{MCC e F1 macro no teste com IC95\% (bootstrap de fluxos inteiros). A linha tracejada é o MCC da regra
+``é MQTT''.}
+\label{fig:mcc}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{falsos-positivos-e-falsos-negativos-no-teste-por-modelo}
+\caption{Falsos positivos (normais marcados como DoS) e falsos negativos (DoS não detectados) no teste.}
+\label{fig:erros}
+\end{figure}
+
+\subsection{Tempo de inferência por registro}
+
+As 14 meias-larguras do p95 ficaram entre \meiaLarguraMin\% e \meiaLarguraMax\% (Tabelas~\ref{tab:lat-proc}
+e~\ref{tab:lat-http}). A RandomForest em processo passou do limite com 6 processos (um processo ficou mais lento que
+os demais); a regra mandava decidir, e foram medidos mais 4 processos só dela, depois de ver o dado. O p99 é menos
+preciso: meia-largura de \meiaLarguraPnoveMin\% a \meiaLarguraPnoveMax\%.
+
+Em processo, a ordem é DecisionTree $<$ LDA $<$ GradientBoosting $<$ GaussianNB $\approx$ QDA $<$ SVM $\ll$
+RandomForest, com p95 de \pArvoreProc{} ms na árvore e \pRFProc{} ms na RandomForest (\razaoRFArvore{} vezes). LDA e
+GradientBoosting diferem \ldaGbDiferenca\% em processo, com ICs disjuntos; via HTTP os ICs se sobrepõem. O serviço HTTP
+acrescenta de \acrescimoMin{} a \acrescimoMax{} ms ao p95, quase o mesmo para todos os modelos
+(Tabela~\ref{tab:acrescimo}, Figuras~\ref{fig:p95} e~\ref{fig:percentis}): é o custo de receber o pedido, montar a
+matriz e responder, e a ordem dos modelos não muda.
+
+\begin{table}[H]
+\centering
+\caption{Latência em processo por registro (µs), B = 1, com IC95\% (bootstrap de dois níveis). R é o número de
+processos.}
+\label{tab:lat-proc}
+\tabelagerada{latencia-em-processo}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Latência via HTTP em loopback por pedido de 1 registro (µs), com IC95\%.}
+\label{tab:lat-http}
+\tabelagerada{latencia-http-loopback}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Acréscimo do serviço HTTP (µs): latência via HTTP menos latência em processo, nas estimativas pontuais (sem IC
+próprio), e meia-largura do IC95\% do p95 em cada medição.}
+\label{tab:acrescimo}
+\tabelagerada{acrescimo-do-servico-http}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{p95-em-processo-e-via-http-loopback-por-modelo}
+\caption{p95 por modelo no Raspberry Pi 4 (ms), em processo e via HTTP em loopback, com IC95\%, e o acréscimo do
+serviço HTTP.}
+\label{fig:p95}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{p50-p95-e-p99-por-modelo}
+\caption{p50, p95 e p99 por modelo no Raspberry Pi 4 (ms, escala logarítmica), com IC95\%.}
+\label{fig:percentis}
+\end{figure}
+
+\subsection{Memória}
+
+A Tabela~\ref{tab:memoria} dá PSS e USS do processo ao fim das chamadas, o pico do contador do kernel
+(\texttt{memory.peak}, zerado depois do aquecimento) e os acréscimos contra o modelo nulo. O modelo nulo carrega o
+mesmo Python, NumPy e scikit-learn, então $\Delta$PSS e $\Delta$pico isolam o que o modelo acrescenta. \textbf{IC da
+memória:} para cada modelo, média dos \processosMemoria{} processos com IC95\% t de Student; para os acréscimos,
+diferença de médias contra os \processosMemoria{} processos do nulo com IC95\% de Welch. A rodada e o Pareto usam a
+mediana; a diferença entre média e mediana do $\Delta$PSS é de no máximo \diferencaMediaMediana{} MiB.
+
+RandomForest (\deltaPssRF{} MiB) e GradientBoosting (\deltaPssGB{} MiB) são os únicos com $\Delta$PSS acima de 1 MiB;
+no pico, \deltaPicoRF{} e \deltaPicoGB{} MiB (Figura~\ref{fig:memoria}). Os demais ficam a menos de 1 MiB do nulo. A
+amplitude do PSS entre processos do mesmo modelo é de \amplitudePssMin{} a \amplitudePssMax{} MiB, por isso os ICs são
+estreitos; eles medem só a variação entre processos de uma mesma noite. O $\Delta$PSS negativo do LDA
+(Tabela~\ref{tab:memoria}) tem IC que exclui zero, mas é menor que 0,1 MiB e não deve ser lido como economia de
+memória. A maior lacuna entre o pico do contador e o máximo amostrado a cada segundo foi \lacunaMax\%.
+
+\begin{table}[H]
+\centering
+\caption{Memória por modelo (MiB): média de \processosMemoria{} processos com IC95\% t; $\Delta$ contra o modelo nulo
+com IC95\% de Welch.}
+\label{tab:memoria}
+\tabelagerada{memoria-por-modelo}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{acrescimo-de-memoria-pss-e-pico-por-modelo}
+\caption{$\Delta$PSS e $\Delta$pico de memória contra o modelo nulo no Raspberry Pi 4 (MiB), com IC95\% de Welch.}
+\label{fig:memoria}
+\end{figure}
+
+\subsection{Temperatura}
+
+Nas duas medições de latência, só há a temperatura \emph{antes e depois} de cada processo, porque elas rodaram sem o
+medidor ao lado. Na memória, além do antes e depois, a temperatura foi amostrada a cada segundo durante as chamadas
+(\amostrasTempMin{} a \amostrasTempMax{} amostras por processo). Nas latências, a placa ficou entre \tempLatMin{} e
+\tempLatMax~°C; na memória, entre \tempMemMin{} e \tempMemMax~°C (Tabela~\ref{tab:temperatura},
+Figuras~\ref{fig:temperatura} e~\ref{fig:temperatura-pico}). Os inícios mais frios estão na latência em processo
+(RandomForest, QDA e GaussianNB); a maior subida dentro de um processo foi de \subidaMax~°C. A temperatura depende da
+ordem sorteada e da duração do processo, não do modelo, e não entra no Pareto.
+
+\begin{table}[H]
+\centering
+\caption{Temperatura da placa (°C) por parte e modelo: mediana (mínimo--máximo) entre os processos, antes e depois de
+cada processo; na memória, também a faixa amostrada durante as chamadas.}
+\label{tab:temperatura}
+\tabelagerada{temperatura-por-modelo}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{temperatura-antes-e-depois-de-cada-processo}
+\caption{Temperatura do Raspberry Pi 4 antes e depois de cada processo, em cada parte da rodada; na memória, também a
+faixa durante as chamadas.}
+\label{fig:temperatura}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\linewidth]{2-temperatura-e-pico-de-memoria}
+\caption{Figura da rodada: (a) faixa de temperatura do Raspberry Pi 4 por parte e modelo; (b) pico de memória do
+processo (mediana de 6, mínimo e máximo) e $\Delta$ contra a mediana do modelo nulo.}
+\label{fig:temperatura-pico}
+\end{figure}
+
+\subsection{CPU}
+
+O uso de CPU só foi registrado na parte de memória, a cada segundo: \texttt{cpu\_core\_util\_max\_pct} (a maior
+ocupação entre os quatro núcleos desde a amostra anterior) e o tempo de CPU do cgroup do processo medido. A primeira
+amostra de cada processo vem vazia e foi descartada. Os valores saturam em todos os modelos e no nulo
+(Tabela~\ref{tab:cpu}): o núcleo mais ocupado esteve em 100\% em todas as amostras, e o cgroup usou de \cgroupMin\% a
+\cgroupMax\% de um núcleo. Isso é o esperado: o processo é um laço contínuo de predições preso a um núcleo, então
+ocupa esse núcleo por inteiro, seja qual for o modelo. Essas medidas não distinguem os modelos; o custo de CPU de cada
+um aparece no tempo por registro.
+
+\begin{table}[H]
+\centering
+\caption{CPU amostrada a cada segundo na parte de memória, sem a primeira amostra de cada processo. ``Núcleo mais
+ocupado'' é \texttt{cpu\_core\_util\_max\_pct} (\%); a última coluna é a faixa das medianas por processo.}
+\label{tab:cpu}
+\tabelagerada{cpu-na-parte-de-memoria}
+\end{table}
+
+\subsection{Pareto MCC $\times$ p95 $\times$ $\Delta$PSS}
+
+Os três eixos são MCC no teste (maximizar), p95 com B = 1 (minimizar; em processo ou via HTTP) e $\Delta$PSS
+(minimizar). A fronteira pontual usa dominância estrita nas estimativas. P(fronteira) é a fração de 1.000 réplicas
+conjuntas em que o modelo fica na fronteira: em cada réplica, o MCC é recalculado sobre os mesmos fluxos sorteados, o
+p95 pelo bootstrap de dois níveis e o $\Delta$PSS pela mediana dos processos sorteados menos a do nulo. A
+$\varepsilon$-dominância trata como empate diferenças menores que as margens fixadas antes: MCC $\pm$0,005; latência
+máx(5\%, 5 µs); memória máx(5\%, 1 MiB). O hipervolume é o volume dominado no cubo normalizado entre o ideal (MCC 1; 0
+µs; 0 MiB) e a referência (MCC da regra ``é MQTT'', pior p95 medido e \hvRefMemoria{} MiB de $\Delta$PSS).
+
+A tabela é a mesma nas duas versões da latência (Tabela~\ref{tab:pareto}, Figuras~\ref{fig:pareto-proc}
+e~\ref{fig:pareto-http}): o HTTP soma quase a mesma constante a todos. \nRobustos{} modelos têm P(fronteira)
+$\geq$ 0,5: \robustos. Pela $\varepsilon$-dominância, só a \epsFronteira{} não é dominada: empata com o
+GradientBoosting em MCC e é mais rápida e mais leve; empata com o LDA em memória e é melhor em MCC e latência. A
+RandomForest tem P(fronteira) = \pFronteiraRF: é mais lenta e mais pesada que a árvore e o GradientBoosting, e só entra
+nas réplicas em que o MCC dela passa o dos dois. Hipervolume: \hvProc{} em processo e \hvHttp{} via HTTP; a referência
+de memória deixa todos os $\Delta$PSS perto de zero, e o eixo de memória quase não pesa.
+
+\begin{table}[H]
+\centering
+\caption{Pareto de três eixos dos 7 modelos com LowVariance. Fronteira, P(fronteira) e $\varepsilon$-dominância são
+iguais nas duas versões da latência; a contribuição ao hipervolume (HV) é o volume perdido sem o modelo.}
+\label{tab:pareto}
+\tabelagerada{pareto}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{mcc-por-latencia-em-processo}
+\caption{MCC no teste $\times$ p95 em processo no Raspberry Pi 4 (escala logarítmica). Losangos laranja estão na
+fronteira de três eixos; o tamanho do marcador é o $\Delta$PSS; barras cinza são IC95\%; a linha tracejada é a regra
+``é MQTT''.}
+\label{fig:pareto-proc}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{mcc-por-latencia-http-loopback}
+\caption{O mesmo da Figura~\ref{fig:pareto-proc}, com o p95 via HTTP em loopback.}
+\label{fig:pareto-http}
+\end{figure}
+
+% ======================================================================
+\section{Validação do método de medição}
+
+Antes da rodada, uma bateria de \validacaoCelulas{} células no rasp testou a régua, não os modelos, nas mesmas
+condições de plataforma (Tabela~\ref{tab:validacao}, Figuras~\ref{fig:validacao-a} e~\ref{fig:validacao-b}). Nenhum
+número dela entra nos resultados acima.
+
+\begin{itemize}\itemsep0em
+  \item \textbf{Processo novo $\times$ mesmo processo:} a mediana do p95 não mudou além de $\pm$5\% na árvore e na
+        RandomForest. O grupo ``mesmo processo'' vem de só 2 processos, então o teste é fraco; a variação que importa é
+        entre processos, e o protocolo usa processo novo.
+  \item \textbf{Custo do medidor de memória:} o medidor ligado sobe o p95 da árvore dentro do limite, mas a mediana do
+        aumento do p99 é de \custoMedidorPnove{} µs. Por isso a latência final foi medida sem ele.
+  \item \textbf{Pico amostrado $\times$ contador do kernel:} lacuna de no máximo \lacunaValidacao\% na RandomForest. A memória quase
+        não muda durante as predições, então o teste não põe à prova picos curtos.
+  \item \textbf{Zerar o contador de pico:} funciona, desde que pelo mesmo descritor de arquivo; um descritor novo
+        continua vendo o pico antigo.
+  \item \textbf{SVM com 1 $\times$ 4 threads:} sem mudança além de $\pm$5\% no p50 com 1 e com 1.024 linhas por
+        chamada. Fixar 1 thread não penaliza o SVM.
+  \item \textbf{Repetições para o IC:} com blocos de \bloco{} chamadas, 6 processos dão meia-largura média de
+        \repArvoreSeisMedia\% na árvore (pior subconjunto \repArvoreSeisPior\%); com 5, o pior subconjunto chega a
+        \repArvoreCincoPior\%. A rodada usou 6.
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\caption{Os seis experimentos de validação do método, com o critério fixado antes e o veredito.}
+\label{tab:validacao}
+\tabelagerada{validacao-do-metodo}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{1-mesmo-processo-vs-processo-novo}
+\caption{Mesmo processo $\times$ processo novo.}\label{fig:val1}\end{subfigure}\hfill
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{2-custo-do-medidor-de-memoria}
+\caption{Custo do medidor de memória.}\label{fig:val2}\end{subfigure}
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{3-pico-amostrado-vs-contador}
+\caption{Pico amostrado $\times$ contador.}\label{fig:val3}\end{subfigure}\hfill
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{4-zerar-contador-de-pico}
+\caption{Zerar o contador de pico.}\label{fig:val4}\end{subfigure}
+\caption{Validação do método no Raspberry Pi 4, experimentos 1 a 4.}
+\label{fig:validacao-a}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{5-svm-1-vs-4-threads}
+\caption{SVM com 1 $\times$ 4 threads.}\label{fig:val5}\end{subfigure}\hfill
+\begin{subfigure}{0.49\linewidth}\includegraphics[width=\linewidth]{6-repeticoes-necessarias-para-o-ic}
+\caption{Repetições necessárias para o IC.}\label{fig:val6}\end{subfigure}
+\begin{subfigure}{0.6\linewidth}\includegraphics[width=\linewidth]{7-p95-por-processo}
+\caption{p95 de cada um dos 10 processos da calibração.}\label{fig:val7}\end{subfigure}
+\caption{Validação do método no Raspberry Pi 4, experimentos 5 e 6 e o p95 por processo.}
+\label{fig:validacao-b}
+\end{figure}
+
+\end{document}

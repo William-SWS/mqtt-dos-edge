@@ -1,0 +1,19 @@
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{adjustbox}{max width=\linewidth}
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.4cm}r}
+\toprule
+Experimento & Configuração & Valor medido & Limite & Veredito & n \\
+\midrule
+Mesmo processo × processo novo & LowVariance-DecisionTree & +0,21\% & |d| $\leq$ 5\% & não detectado & 10 \\
+Mesmo processo × processo novo & LowVariance-RandomForest & +0,05\% & |d| $\leq$ 5\% & não detectado & 10 \\
+Custo do medidor de memória & árvore, B = 1 & +43,47 µs [+17,09; +56,93] & $\leq$ 73,19 µs (máx(2\%, 5 µs)) & fundir & 10 \\
+Pico amostrado × contador & RandomForest, B = 1 & 0,28\% (o pico subiu 0,25 MiB na rajada) & $\leq$ 5\% & amostra vale & 3 \\
+Zerar o contador de pico & worker no escopo & todas passam & todas & passa & 1 \\
+SVM com 1 × 4 threads & SVM, B = 1 & +0,47\% & |d| $\leq$ 5\% & não muda & 5 \\
+SVM com 1 × 4 threads & SVM, B = 1024 & +1,08\% & |d| $\leq$ 5\% & não muda & 5 \\
+Repetições para o intervalo de confiança & LowVariance-DecisionTree & 0,60\% & $\leq$ 1,00\% & R mínimo 5, bloco 29 & 10 \\
+Repetições para o intervalo de confiança & LowVariance-RandomForest & 0,36\% & $\leq$ 1,00\% & R mínimo 3, bloco 10 & 10 \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
