@@ -60,21 +60,28 @@ Hipervolume: 0,5947 (em processo) e 0,5167 (via HTTP em loopback).
 - O ponto ideal do hipervolume e a referência de memória (D73(d)) são escolhas; o valor absoluto do hipervolume só
   compara as versões entre si.
 
-## Figuras (PNG, 300 dpi, texto em inglês, Okabe-Ito, sem título interno)
+## Figuras (PNG, 200 dpi, texto em inglês, Okabe-Ito)
 
 ### `figuras/mcc-por-latencia-em-processo.png` e `figuras/mcc-por-latencia-http-loopback.png`
+
+Cada gráfico tem rótulos em caixa com seta (nome, p95, MCC e P(fronteira)) e não leva mais a tabela dentro da imagem.
 
 **Legenda (pt):** MCC no teste × p95 da latência (em processo ou via HTTP em loopback, 1 linha por chamada; escala
 logarítmica) dos 7 modelos com seletor LowVariance. Losangos laranja estão na fronteira de Pareto dos três eixos
 (MCC, p95 e ΔPSS); círculos azuis são dominados. O tamanho do marcador é o ΔPSS. As barras cinza são os IC95% (MCC por
 bootstrap de fluxos inteiros; p95 por bootstrap de dois níveis). Cada ponto traz a probabilidade de pertencer à
-fronteira em 1.000 réplicas. A linha tracejada é o MCC da regra "é MQTT". A tabela traz os valores exatos.
+fronteira em 1.000 réplicas. A linha tracejada é o MCC da regra "é MQTT". Os valores exatos estão na imagem da tabela correspondente (abaixo).
 
 **Caption (en):** Test-set MCC versus p95 latency (in-process or HTTP over loopback, one row per call; log scale) for
 the 7 models with the LowVariance selector. Orange diamonds are on the three-axis Pareto frontier (MCC, p95, ΔPSS);
 blue circles are dominated. Marker size is ΔPSS. Grey bars are 95% CIs (MCC by whole-flow bootstrap; p95 by two-level
 bootstrap). Each point shows its probability of being on the frontier over 1,000 replicates. The dashed line is the MCC
-of the "is MQTT" rule. The table gives the exact values.
+of the "is MQTT" rule. The exact values are in the matching table image.
+
+### `figuras/tabela-de-valores-do-grafico-mcc-por-latencia-em-processo.png` e `figuras/tabela-de-valores-do-grafico-mcc-por-latencia-http-loopback.png`
+
+A tabela de cada gráfico, em imagem própria: MCC e p95 com IC95%, ΔPSS, fronteira, P(fronteira) e por quem o modelo é
+ε-dominado. As linhas da fronteira ficam em laranja claro. O nome repete o do gráfico (`mcc-por-latencia-...`).
 
 ## Arquivos
 

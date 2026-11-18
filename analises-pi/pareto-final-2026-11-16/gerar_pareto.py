@@ -50,14 +50,14 @@ MARGENS = {"mcc": (0.0, 0.005), "p95_us": (0.05, 5.0), "delta_pss_mib": (0.05, 1
 N_REPLICAS, SEMENTE, BLOCO = 1000, 42, 29
 ORCAMENTO_MIB = 512.0
 LARANJA, AZUL, CINZA, PRETO = "#E69F00", "#0072B2", "#999999", "#000000"  ## Okabe-Ito
-DESLOCAMENTO = {  ## posição do rótulo de cada ponto (pontos de tela), para não sobrepor
-    "DecisionTree": (-12, 14, "right"),
-    "GradientBoosting": (12, 6, "left"),
-    "LDA": (-10, -6, "right"),
-    "GaussianNB": (-12, -26, "right"),
-    "QDA": (10, 22, "left"),
-    "SVM": (12, -18, "left"),
-    "RandomForest": (-14, -30, "right"),
+DESLOCAMENTO = {  ## posição do rótulo de cada ponto, em pontos de tela a partir do marcador
+    "DecisionTree": (-60, 55),
+    "GradientBoosting": (95, 55),
+    "LDA": (-100, -60),
+    "GaussianNB": (-80, -230),
+    "QDA": (110, -300),
+    "SVM": (70, 90),
+    "RandomForest": (-110, -60),
 }
 TICKS_MS = (3, 4, 5, 6, 8, 10, 15, 20, 30)
 
@@ -100,22 +100,20 @@ def replicas_de_memoria(
     return np.column_stack([mediana_sorteada(pss[f"LowVariance-{m}"]) - nulo for m in MODELOS])
 
 
-def figura(
+def figura(  ## MCC × p95 com IC, ΔPSS no tamanho do marcador, rótulos com seta e a regra "é MQTT"; a tabela vai em outra imagem.
     tabela, regra, rotulo, caminho
-):  ## MCC × p95 com IC, ΔPSS no tamanho do marcador, P(fronteira) e a regra "é MQTT".
-    fig, (ax, ax_tab) = plt.subplots(
-        2, 1, figsize=(13, 9.6), gridspec_kw={"height_ratios": [3, 1.35]}
-    )
+):
+    fig, ax = plt.subplots(figsize=(15, 8.5))
     for modelo, r in tabela.iterrows():
-        cor = LARANJA if r["frontier"] else AZUL
+        x, y = r["p95_us"] / 1e3, r["mcc"]
         ax.errorbar(
-            r["p95_us"] / 1e3,
-            r["mcc"],
+            x,
+            y,
             xerr=[
                 [(r["p95_us"] - r["p95_low_us"]) / 1e3],
                 [(r["p95_high_us"] - r["p95_us"]) / 1e3],
             ],
-            yerr=[[r["mcc"] - r["mcc_low"]], [r["mcc_high"] - r["mcc"]]],
+            yerr=[[y - r["mcc_low"]], [r["mcc_high"] - y]],
             fmt="none",
             ecolor=CINZA,
             elinewidth=1,
@@ -123,28 +121,28 @@ def figura(
             zorder=1,
         )
         ax.scatter(
-            r["p95_us"] / 1e3,
-            r["mcc"],
-            s=40 + 25 * max(r["delta_pss_mib"], 0),
+            x,
+            y,
+            s=90 + 40 * max(r["delta_pss_mib"], 0),
             marker="D" if r["frontier"] else "o",
-            color=cor,
+            color=LARANJA if r["frontier"] else AZUL,
             edgecolor=PRETO,
-            linewidth=0.6,
-            zorder=2,
+            linewidth=0.8,
+            zorder=3,
         )
         ax.annotate(
-            f"{NOME_EM_INGLES[modelo]}\nP(frontier) = {r['p_frontier']:.3f}",
-            (r["p95_us"] / 1e3, r["mcc"]),
-            xytext=DESLOCAMENTO[modelo][:2],
+            f"{NOME_EM_INGLES[modelo]}\n({x:.2f} ms; MCC {y:.3f})\nP(frontier) = {r['p_frontier']:.3f}",
+            (x, y),
+            xytext=DESLOCAMENTO[modelo],
             textcoords="offset points",
-            ha=DESLOCAMENTO[modelo][2],
-            fontsize=8,
+            ha="center",
+            va="center",
+            fontsize=9.5,
+            bbox={"boxstyle": "round,pad=0.35", "fc": "white", "ec": PRETO, "lw": 0.8},
+            arrowprops={"arrowstyle": "-", "color": PRETO, "lw": 0.8, "shrinkB": 7},
+            zorder=4,
         )
-    ax.axhline(regra, color=PRETO, linestyle="--", linewidth=1)
-    ax.set_xscale("log")
-    ax.set_xticks([t for t in TICKS_MS if t < ax.get_xlim()[1]], minor=False)
-    ax.set_xticks([], minor=True)
-    ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
+    ax.axhline(regra, color=PRETO, linestyle="--", linewidth=1, zorder=0)
     ax.text(
         0.99,
         regra,
@@ -152,21 +150,39 @@ def figura(
         transform=ax.get_yaxis_transform(),
         ha="right",
         va="bottom",
-        fontsize=8,
+        fontsize=9,
     )
-    ax.set_xlabel(f"p95 latency, {rotulo}, batch of 1 (ms, log scale)")
-    ax.set_ylabel("MCC on the test set (95% CI, whole-flow bootstrap)")
+    ax.set_xscale("log")
+    ax.set_xlim(2.4, 30)
+    ax.set_ylim(0.58, 1.03)
+    ax.set_xticks([t for t in TICKS_MS if t < ax.get_xlim()[1]], minor=False)
+    ax.set_xticks([], minor=True)
+    ax.xaxis.set_major_formatter(matplotlib.ticker.FormatStrFormatter("%g"))
+    ax.set_title(
+        f"Empirical Pareto frontier: detection quality vs. p95 latency ({rotulo})", fontsize=15
+    )
+    ax.set_xlabel("p95 latency, batch of 1 (ms, log scale)", fontsize=12)
+    ax.set_ylabel("MCC on the test set (95% CI, whole-flow bootstrap)", fontsize=12)
     ax.scatter(
-        [], [], marker="D", color=LARANJA, edgecolor=PRETO, label="Pareto frontier (3 axes)"
+        [], [], s=110, marker="D", color=LARANJA, edgecolor=PRETO, label="Pareto frontier (3 axes)"
     )
-    ax.scatter([], [], marker="o", color=AZUL, edgecolor=PRETO, label="Dominated")
+    ax.scatter([], [], s=90, marker="o", color=AZUL, edgecolor=PRETO, label="Dominated")
     for mib in (1, 5, 10):
         ax.scatter(
-            [], [], s=40 + 25 * mib, color="white", edgecolor=PRETO, label=f"ΔPSS {mib} MiB"
+            [], [], s=90 + 40 * mib, color="white", edgecolor=PRETO, label=f"ΔPSS {mib} MiB"
         )
-    ax.legend(loc="lower right", fontsize=8, labelspacing=1.2)
+    ax.legend(loc="lower right", fontsize=9, labelspacing=1.3, borderpad=0.9)
     ax.grid(alpha=0.3, which="both")
-    ax_tab.axis("off")
+    fig.tight_layout()
+    fig.savefig(caminho, dpi=200)
+    plt.close(fig)
+
+
+def figura_tabela(  ## Os valores da figura, em imagem própria; as linhas da fronteira ficam em laranja claro.
+    tabela, rotulo, caminho
+):
+    fig, ax = plt.subplots(figsize=(15, 4.2))
+    ax.axis("off")
     celulas = [
         [
             NOME_EM_INGLES[m],
@@ -179,26 +195,32 @@ def figura(
         ]
         for m, r in tabela.iterrows()
     ]
-    t = ax_tab.table(
+    t = ax.table(
         cellText=celulas,
         colLabels=[
             "Model",
             "MCC [95% CI]",
-            "p95 µs [95% CI]",
+            f"p95 µs [95% CI], {rotulo}",
             "ΔPSS MiB",
             "Frontier",
             "P(frontier)",
             "ε-dominated by",
         ],
-        colWidths=[0.15, 0.2, 0.22, 0.07, 0.07, 0.08, 0.21],
+        colWidths=[0.15, 0.2, 0.24, 0.07, 0.07, 0.08, 0.19],
         loc="center",
         cellLoc="center",
     )
     t.auto_set_font_size(False)
-    t.set_fontsize(8)
-    t.scale(1, 1.35)
+    t.set_fontsize(10)
+    t.scale(1, 1.8)
+    for (linha, _), celula in t.get_celld().items():
+        if linha == 0:
+            celula.set_facecolor("#E6E6E6")
+            celula.set_text_props(fontweight="bold")
+        elif tabela["frontier"].iloc[linha - 1]:
+            celula.set_facecolor("#FBE8C2")
     fig.tight_layout()
-    fig.savefig(caminho, dpi=300)
+    fig.savefig(caminho, dpi=200)
     plt.close(fig)
 
 
@@ -266,7 +288,9 @@ def main():
             | {f"ideal_{k}": v for k, v in ideal.items()}
         )
         tabela.to_csv(DADOS / f"pareto_{versao}.csv", float_format="%.6f")
-        figura(tabela, regra, rotulo, FIGURAS / f"mcc-por-latencia-{versao.replace('_', '-')}.png")
+        nome = f"mcc-por-latencia-{versao.replace('_', '-')}"
+        figura(tabela, regra, rotulo, FIGURAS / f"{nome}.png")
+        figura_tabela(tabela, rotulo, FIGURAS / f"tabela-de-valores-do-grafico-{nome}.png")
         saidas[versao] = tabela
     pd.DataFrame(hipervolumes).to_csv(DADOS / "hipervolume.csv", index=False, float_format="%.6f")
     escrever_tabelas(saidas, hipervolumes, regra, float(teste["n_eff"].iloc[0]))
