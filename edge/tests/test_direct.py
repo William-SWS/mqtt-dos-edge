@@ -2,17 +2,26 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.discriminant_analysis import LinearDiscriminantAnalysis, QuadraticDiscriminantAnalysis
+from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.naive_bayes import GaussianNB
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
 
 from conftest import CLASSES, make_data, write_config
 from edge_bench import direct
 from edge_bench.direct import load_direct_predict, load_predict, make_direct_predict
 from edge_bench.matrix import claim_predictor, plan_batch_sweep, plan_capacity_in_process
+
+
+def calibrated(  ## O modelo envolvido na calibração sigmoide, como no treino.
+    model,
+) -> CalibratedClassifierCV:
+    return CalibratedClassifierCV(model, method="sigmoid", cv=3, ensemble=False)
 
 
 def fitted(  ## Um Pipeline como o do treino (imputação com indicador, escala opcional), ajustado em dados sintéticos.
@@ -30,6 +39,11 @@ def fitted(  ## Um Pipeline como o do treino (imputação com indicador, escala 
     [
         (DecisionTreeClassifier(max_depth=8, random_state=0), False),
         (LinearDiscriminantAnalysis(), True),
+        (calibrated(GaussianNB()), False),
+        (calibrated(QuadraticDiscriminantAnalysis(reg_param=0.05)), True),
+        (calibrated(SVC(C=1.0, gamma="scale")), True),
+        (GradientBoostingClassifier(n_estimators=20, max_depth=3, random_state=0), False),
+        (RandomForestClassifier(n_estimators=15, max_depth=6, random_state=0), False),
     ],
 )
 def test_direct_predict_matches_the_pipeline_in_batches_and_single_rows(model, scale):

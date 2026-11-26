@@ -1151,6 +1151,22 @@ divergir dele em alguma linha do teste. Só `LowVariance__DecisionTree` e `LowVa
   células válidas), capacidade das 00:40 às 00:55 (6 válidas); paridade com o Pipeline conferida em todos os processos;
   `throttled` 0x0, temperatura de 56 a 69 °C. Tabelas e figuras em
   `analises-pi/preditor-direto-sem-estresse-2026-11-26/` (`gerar_tabelas_e_figuras.py`).
+- **Os outros 5 modelos (decisão 195):** `direct.py` passou a cobrir GaussianNB, QDA e SVM (com a calibração sigmoide),
+  Gradient Boosting e Random Forest, e a conferir também 100 linhas do teste chamadas uma a uma. Comandos (no rasp, pelo
+  SSH, depois de `apply`; o SVM só com 1 e 32 pacotes por chamada, numa pasta própria):
+
+  ```bash
+  nohup bash -c 'C="--predictor direto"
+  M="--config LowVariance__GaussianNB --config LowVariance__QDA --config LowVariance__GradientBoosting --config LowVariance__RandomForest"
+  OUT=outputs/device/preditor_direto_cinco_modelos_sem_estresse
+  uv run --package edge-bench python -m edge_bench.matrix lotes-sem-carga --out $OUT --no-analyze $C $M --batch 1 --batch 32 --batch 1024 --batch 18925 &&
+  uv run --package edge-bench python -m edge_bench.matrix lotes-sem-carga --out outputs/device/preditor_direto_svm_lotes_pequenos_sem_estresse --no-analyze $C --config LowVariance__SVM --batch 1 --batch 32 &&
+  uv run --package edge-bench python -m edge_bench.matrix capacidade-em-processo --out $OUT --no-analyze $C $M --config LowVariance__SVM --rate-max 200000' \
+    > outputs/device/preditor_direto_cinco_modelos_sem_estresse.log 2>&1 &
+  ```
+
+  Execuções no PC (teste, sem valor): 2026-11-26, 1 processo por condição, `--no-scope`: as 20 células de lote e as 5
+  de capacidade terminaram `ok`, sem recusa de paridade. Execuções no rasp: nenhuma ainda.
 
 ---
 
