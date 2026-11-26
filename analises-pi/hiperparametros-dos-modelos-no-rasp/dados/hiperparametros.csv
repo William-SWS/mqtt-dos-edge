@@ -1,0 +1,34 @@
+configuracao,seletor,modelo,k_campos,hiperparametro,espaco_de_busca,valor_escolhido,origem,mcc_cv_do_optuna,mcc_validacao
+LowVariance__DecisionTree,LowVariance,DecisionTree,11,max_depth,int [2; 20],9,grid (Optuna),0.9506882767140888,0.9399922706746908
+LowVariance__DecisionTree,LowVariance,DecisionTree,11,min_samples_split,int [2; 15],9,grid (Optuna),0.9506882767140888,0.9399922706746908
+LowVariance__DecisionTree,LowVariance,DecisionTree,11,min_samples_leaf,int [1; 8],8,grid (Optuna),0.9506882767140888,0.9399922706746908
+LowVariance__GaussianNB,LowVariance,GaussianNB,11,var_smoothing,float [1e-12; 1e-07] (log),6.888584474317202e-09,grid (Optuna),0.8602685912973683,0.8609418061834769
+LowVariance__GradientBoosting,LowVariance,GradientBoosting,11,n_estimators,int [30; 120],66,grid (Optuna),0.9533421552368776,0.9441635545012362
+LowVariance__GradientBoosting,LowVariance,GradientBoosting,11,max_depth,int [2; 8],8,grid (Optuna),0.9533421552368776,0.9441635545012362
+LowVariance__GradientBoosting,LowVariance,GradientBoosting,11,learning_rate,float [0.01; 0.3] (log),0.04429772887801377,grid (Optuna),0.9533421552368776,0.9441635545012362
+LowVariance__GradientBoosting,LowVariance,GradientBoosting,11,min_samples_split,int [2; 15],15,grid (Optuna),0.9533421552368776,0.9441635545012362
+LowVariance__LDA,LowVariance,LDA,11,solver,"{svd, lsqr}",svd,grid (Optuna),0.8653674283277828,0.8660853024039379
+LowVariance__LDA,LowVariance,LDA,11,shrinkage,"{auto, None} (só com solver = lsqr)",— (não sorteado),grid (Optuna),0.8653674283277828,0.8660853024039379
+LowVariance__QDA,LowVariance,QDA,11,reg_param,float [0.01; 0.95],0.011792129593275132,grid (Optuna),0.8663914422910597,0.8649419709319437
+LowVariance__RandomForest,LowVariance,RandomForest,11,n_estimators,int [30; 120],94,grid (Optuna),0.9540838545124124,0.9441553216037083
+LowVariance__RandomForest,LowVariance,RandomForest,11,max_depth,int [3; 20],13,grid (Optuna),0.9540838545124124,0.9441553216037083
+LowVariance__RandomForest,LowVariance,RandomForest,11,min_samples_split,int [2; 15],12,grid (Optuna),0.9540838545124124,0.9441553216037083
+LowVariance__RandomForest,LowVariance,RandomForest,11,min_samples_leaf,int [1; 8],1,grid (Optuna),0.9540838545124124,0.9441553216037083
+LowVariance__SVM,LowVariance,SVM,11,C,float [0.1; 100] (log),1.3292918943162166,grid (Optuna),0.8683637177859185,0.8684224644067723
+LowVariance__SVM,LowVariance,SVM,11,gamma,"{scale, auto}",scale,grid (Optuna),0.8683637177859185,0.8684224644067723
+MutualInformation-k5__GradientBoosting,MutualInformation,GradientBoosting,5,n_estimators,int [30; 120],66,reaproveitado de LowVariance,0.9533421552368776,0.9441635545012362
+MutualInformation-k5__GradientBoosting,MutualInformation,GradientBoosting,5,max_depth,int [2; 8],8,reaproveitado de LowVariance,0.9533421552368776,0.9441635545012362
+MutualInformation-k5__GradientBoosting,MutualInformation,GradientBoosting,5,learning_rate,float [0.01; 0.3] (log),0.04429772887801377,reaproveitado de LowVariance,0.9533421552368776,0.9441635545012362
+MutualInformation-k5__GradientBoosting,MutualInformation,GradientBoosting,5,min_samples_split,int [2; 15],15,reaproveitado de LowVariance,0.9533421552368776,0.9441635545012362
+MutualInformation-k5__RandomForest,MutualInformation,RandomForest,5,n_estimators,int [30; 120],94,reaproveitado de LowVariance,0.9540838545124124,0.9442596024998376
+MutualInformation-k5__RandomForest,MutualInformation,RandomForest,5,max_depth,int [3; 20],13,reaproveitado de LowVariance,0.9540838545124124,0.9442596024998376
+MutualInformation-k5__RandomForest,MutualInformation,RandomForest,5,min_samples_split,int [2; 15],12,reaproveitado de LowVariance,0.9540838545124124,0.9442596024998376
+MutualInformation-k5__RandomForest,MutualInformation,RandomForest,5,min_samples_leaf,int [1; 8],1,reaproveitado de LowVariance,0.9540838545124124,0.9442596024998376
+MutualInformation-k8__GradientBoosting,MutualInformation,GradientBoosting,8,n_estimators,int [30; 120],66,reaproveitado de LowVariance,0.9533421552368776,0.9441635545012362
+MutualInformation-k8__GradientBoosting,MutualInformation,GradientBoosting,8,max_depth,int [2; 8],8,reaproveitado de LowVariance,0.9533421552368776,0.9441635545012362
+MutualInformation-k8__GradientBoosting,MutualInformation,GradientBoosting,8,learning_rate,float [0.01; 0.3] (log),0.04429772887801377,reaproveitado de LowVariance,0.9533421552368776,0.9441635545012362
+MutualInformation-k8__GradientBoosting,MutualInformation,GradientBoosting,8,min_samples_split,int [2; 15],15,reaproveitado de LowVariance,0.9533421552368776,0.9441635545012362
+MutualInformation-k8__RandomForest,MutualInformation,RandomForest,8,n_estimators,int [30; 120],94,reaproveitado de LowVariance,0.9540838545124124,0.9439417968460239
+MutualInformation-k8__RandomForest,MutualInformation,RandomForest,8,max_depth,int [3; 20],13,reaproveitado de LowVariance,0.9540838545124124,0.9439417968460239
+MutualInformation-k8__RandomForest,MutualInformation,RandomForest,8,min_samples_split,int [2; 15],12,reaproveitado de LowVariance,0.9540838545124124,0.9439417968460239
+MutualInformation-k8__RandomForest,MutualInformation,RandomForest,8,min_samples_leaf,int [1; 8],1,reaproveitado de LowVariance,0.9540838545124124,0.9439417968460239

@@ -157,3 +157,11 @@ uv run python analises-pi/rodada-final-sem-estresse-2026-11-15/gerar_tabelas.py
 ```
 
 Os comandos que rodaram no rasp estão na entrada 12 de `../bateria-ref-2026-11-12/SCRIPTS_PI.md`.
+
+## RandomForest: 6 contra 10 processos (decisão 189)
+
+`comparar_randomforest_seis_e_dez_processos.py` refaz o IC do p95 em processo da RandomForest com os 6 processos do plano
+e com os 10 usados na rodada, pelo mesmo bootstrap. R = 6: 23.307,6 µs [22.912,7; 23.442,1], ±1,14%. R = 10:
+23.363,1 µs [23.023,1; 23.453,0], ±0,92% (reproduz a decisão 189). Os 4 processos extras moveram o p95 em +0,24%,
+dentro dos dois IC. Tabela em `randomforest_seis_contra_dez_processos.md` e em
+`figuras/tabela-randomforest-seis-contra-dez-processos.png`; dados em `dados/randomforest_seis_contra_dez_processos.csv`.

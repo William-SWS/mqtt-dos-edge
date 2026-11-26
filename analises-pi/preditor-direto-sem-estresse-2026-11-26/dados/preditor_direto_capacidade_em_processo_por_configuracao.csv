@@ -1,0 +1,3 @@
+configuracao,processos,capacidade_mediana_rps,capacidade_minima_rps,capacidade_maxima_rps,meta_pps,faixa_da_meta_inferior_pps,faixa_da_meta_superior_pps,capacidade_sobre_meta
+LowVariance-DecisionTree,3,16817.9283050743,16817.9283050743,17297.818343401595,2035.0,1611.0,2761.0,8.264338233451744
+LowVariance-LDA,3,11666.152223935467,11666.152223935467,11666.152223935467,2035.0,1611.0,2761.0,5.732752935594824

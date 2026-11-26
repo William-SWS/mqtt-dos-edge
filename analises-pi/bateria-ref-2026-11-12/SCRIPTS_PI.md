@@ -1087,6 +1087,71 @@ ssh -t larces@100.97.210.57 'cd ~/mqtt-dos-edge && if pgrep -f edge_bench.matrix
 ssh larces@100.97.210.57 'tail -5 ~/mqtt-dos-edge/outputs/device/matriz_de_estresse.log; vcgencmd measure_temp; vcgencmd get_throttled'   # acompanhar
 ```
 
+#### Roteiro curto: só lotes e capacidade, sem estresse (2026-11-22; executado em 2026-11-24)
+
+As duas partes que não sobem estressor (um núcleo ocupado, como na rodada final da entrada 12). Não precisam de
+`stress-ng`, `mosquitto`, controlador `cpu` nem da verificação de manipulação. Pasta nova, separada da matriz de 18/11.
+Lotes: as 7 configurações, R = 6 (126 células). Capacidade em processo: só árvore, Gradient Boosting e LDA, R = 3
+(9 células). Estimativa (conta minha, não medida): ~1 h de lotes (2/3 no SVM) e ~25 min de capacidade.
+
+```bash
+# PC
+rsync -av --exclude __pycache__ edge larces@100.97.210.57:~/mqtt-dos-edge/
+# rasp: reboot antes, para zerar os bits de throttling que só o reboot limpa (18/11)
+sudo reboot
+# rasp, depois do reboot
+cd ~/mqtt-dos-edge
+pgrep -fa 'uvicorn|edge_bench|stress-ng|mosquitto' || echo "nada rodando ao lado"
+vcgencmd get_throttled; vcgencmd measure_temp          # esperado throttled=0x0
+{ [ ! -e outputs/device/platform_before.txt ] || edge/scripts/platform_setup.sh restore; } && edge/scripts/platform_setup.sh apply
+nohup bash -c 'export OUT=outputs/device/lotes_e_capacidade_sem_estresse
+PARTS=lotes-sem-carga edge/scripts/run_matrix.sh &&
+PARTS=capacidade-em-processo EXTRA="--config LowVariance__DecisionTree --config LowVariance__GradientBoosting --config LowVariance__LDA" edge/scripts/run_matrix.sh' \
+  > outputs/device/lotes_e_capacidade_sem_estresse.log 2>&1 &
+tail -f outputs/device/lotes_e_capacidade_sem_estresse.log
+# rasp, depois do segundo fim=
+vcgencmd get_throttled; vcgencmd measure_temp; edge/scripts/platform_setup.sh restore
+# PC
+rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device/lotes_e_capacidade_sem_estresse outputs/paper_protocol/device/
+uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/paper_protocol/device/lotes_e_capacidade_sem_estresse
+```
+
+- **Execução no rasp:** 2026-11-24 (decisão 192), pelo SSH, depois de reboot e `apply`. Lotes das 21:47 às 22:50 (126
+  células válidas), capacidade das 22:50 às 23:08 (9 válidas); nenhuma descartada, nenhum throttling, temperatura antes
+  das células de 57 a 77 °C. Análise no PC e tabelas e figuras em
+  `analises-pi/lotes-e-capacidade-sem-estresse-2026-11-24/` (`gerar_tabelas_e_figuras.py`, decisão 193).
+
+### 14. Preditor direto da árvore e do LDA na matriz (`edge_bench.direct`, `--predictor direto`)
+
+As mesmas partes `lotes-sem-carga` e `capacidade-em-processo` da entrada 13, chamando o modelo sem o scikit-learn na
+chamada (decisão 194). O preditor é montado a partir do Pipeline do bundle no início de cada processo e recusa subir se
+divergir dele em alguma linha do teste. Só `LowVariance__DecisionTree` e `LowVariance__LDA`.
+
+- **Código:** `edge/src/edge_bench/direct.py`; opções `--predictor` e `--batch` em `matrix.py`; testes em
+  `edge/tests/test_direct.py`.
+- **Opções novas:** `--predictor pipeline|direto` (padrão `pipeline`, igual a antes) nas duas partes; `--batch`
+  (repetível: 1, 32, 1024, 18925; padrão 32, 1024 e 18925) em `lotes-sem-carga`. Com o preditor direto, usar
+  `--rate-max 200000` na capacidade. Uma pasta já medida com um preditor recusa o outro.
+- **Saídas:** as da entrada 13, com `preditor.txt` em cada parte e o campo `preditor` em cada `<rótulo>.result.json`.
+- **Comandos (no rasp, pelo SSH, depois de `apply`):**
+
+  ```bash
+  nohup bash -c 'OUT=outputs/device/preditor_direto_sem_estresse
+  C="--config LowVariance__DecisionTree --config LowVariance__LDA --predictor direto"
+  uv run --package edge-bench python -m edge_bench.matrix lotes-sem-carga --out $OUT --no-analyze $C --batch 1 --batch 32 --batch 1024 --batch 18925 &&
+  uv run --package edge-bench python -m edge_bench.matrix capacidade-em-processo --out $OUT --no-analyze $C --rate-max 200000' \
+    > outputs/device/preditor_direto_sem_estresse.log 2>&1 &
+  uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/paper_protocol/device/preditor_direto_sem_estresse   # no PC
+  ```
+
+- **Execuções no PC (teste, sem valor):** 2026-11-26, árvore e LDA, 1 processo, `--no-scope`: predições idênticas ao
+  Pipeline; p50 com 1 pacote por chamada de 4,8 µs (árvore) e 7,0 µs (LDA), contra 247 e 348 µs do Pipeline na mesma
+  máquina; capacidade da árvore direta ~155 mil pedidos/s. A pasta já medida com o Pipeline recusou o preditor direto.
+- **Execuções no rasp:** 2026-11-26, pelo SSH, depois de `apply`, com o comando acima. Lotes das 00:31 às 00:40 (48
+  células válidas), capacidade das 00:40 às 00:55 (6 válidas); paridade com o Pipeline conferida em todos os processos;
+  `throttled` 0x0, temperatura de 56 a 69 °C. Tabelas e figuras em
+  `analises-pi/preditor-direto-sem-estresse-2026-11-26/` (`gerar_tabelas_e_figuras.py`).
+
 ---
 
 ## Planejados (ainda não existem)

@@ -15,6 +15,7 @@ from scipy import stats
 from threadpoolctl import threadpool_info, threadpool_limits
 
 from edge_bench.api import CANARY_MIB, canary_buffer, cpu_canary, mem_canary
+from edge_bench.direct import PREDICTORS, load_predict
 from edge_bench.isolated_round import (
     CONFIGS,
     connect_and_check,
@@ -33,7 +34,6 @@ from edge_bench.loadgen import (
     sweep,
 )
 from edge_bench.metrics import platform_meta
-from edge_bench.model import load_pipeline, make_predict
 from edge_bench.profile import make_batches, timed_calls
 from edge_bench.stress import (
     BASELINE_LEVEL,
@@ -77,6 +77,8 @@ CAPACITY_HTTP = "capacidade_http_loopback"
 LATENCY_PARTS = (LOAD_LEVELS, DEVICE_PROFILES, BATCH_SWEEP)
 CAPACITY_PARTS = (CAPACITY_IN_PROCESS, CAPACITY_HTTP)
 BATCH_CALLS = {32: (2000, 200), 1024: (200, 10), 18925: (20, 2)}
+ALL_BATCH_CALLS = {1: (10_000, 200), **BATCH_CALLS}
+PREDICTOR_FILE = "preditor.txt"
 CELL_CANARY_CALLS = 25
 CHECK_CANARY_CALLS, CHECK_PROCESSES = 200, 3
 MANIPULATION_TOLERANCE, MANIPULATION_MIN_TOP = 0.02, 1.10
@@ -139,6 +141,7 @@ def latency_cell(  ## Uma célula de latência: B, chamadas, aquecimento e caná
     n_calls: int,
     warmup: int,
     cpus: str | None,
+    predictor: str = "pipeline",
 ) -> MatrixCell:
     child = [
         "latency",
@@ -147,6 +150,7 @@ def latency_cell(  ## Uma célula de latência: B, chamadas, aquecimento e caná
         "--n-calls", str(n_calls),
         "--warmup", str(warmup),
         "--canary-calls", str(CELL_CANARY_CALLS),
+        *predictor_args(predictor),
     ]  # fmt: skip
     cell = Cell(
         label(part, config, level, profile, batch, process),
@@ -236,16 +240,32 @@ def plan_batch_sweep(  ## Os lotes maiores que 1 linha, só sem carga e sem limi
     processes: int = PROCESSES,
     cpus: str | None = "2",
     seed: int = SEED,
+    predictor: str = "pipeline",
 ) -> list[MatrixCell]:
     cells = [
         latency_cell(
-            BATCH_SWEEP, configs_dir, c, BASELINE_LEVEL, BASELINE_PROFILE, b, i, *calls, cpus
+            BATCH_SWEEP,
+            configs_dir,
+            c,
+            BASELINE_LEVEL,
+            BASELINE_PROFILE,
+            b,
+            i,
+            *calls,
+            cpus,
+            predictor,
         )
         for c in configs
         for b, calls in batches.items()
         for i in range(1, processes + 1)
     ]
     return shuffled(cells, seed)
+
+
+def predictor_args(  ## O preditor na linha de comando do filho; nada quando é o Pipeline, para as células de antes não mudarem.
+    predictor: str,
+) -> list[str]:
+    return [] if predictor == "pipeline" else ["--predictor", predictor]
 
 
 def capacity_args(  ## Os argumentos comuns da varredura de taxa.
@@ -268,6 +288,7 @@ def plan_capacity_in_process(  ## A varredura de taxa em processo, sem carga e s
     processes: int = CAPACITY_PROCESSES,
     cpus: str | None = "2",
     seed: int = SEED,
+    predictor: str = "pipeline",
     **options,
 ) -> list[MatrixCell]:
     cells = [
@@ -279,6 +300,7 @@ def plan_capacity_in_process(  ## A varredura de taxa em processo, sem carga e s
                     "--config-dir",
                     str(configs_dir / c),
                     *capacity_args(options),
+                    *predictor_args(predictor),
                 ],
                 cpus=cpus,
                 module=MODULE,
@@ -487,12 +509,17 @@ def major_faults(  ## As faltas de página maiores do próprio processo até ago
 
 
 def stressed_latency(  ## Carrega, aquece, roda os canários, cronometra as chamadas (contando as faltas maiores do laço) e roda os canários de novo.
-    config_dir: Path, batch_size: int, n_calls: int, warmup: int, canary_calls: int
+    config_dir: Path,
+    batch_size: int,
+    n_calls: int,
+    warmup: int,
+    canary_calls: int,
+    predictor: str = "pipeline",
 ) -> tuple[np.ndarray, dict]:
     X = np.load(config_dir / "X_test.npy")
     buffer = canary_buffer(CANARY_MIB)
     with threadpool_limits(1):
-        predict = make_predict(load_pipeline(config_dir))
+        predict = load_predict(config_dir, predictor)
         for batch in make_batches(X, batch_size, warmup):
             predict(batch)
         before = canary_durations(canary_calls, buffer)
@@ -505,6 +532,7 @@ def stressed_latency(  ## Carrega, aquece, roda os canários, cronometra as cham
         info = threadpool_info()
     return durations[None, :], {
         "batch_size": batch_size,
+        "preditor": predictor,
         "t0_ns": started,
         "t1_ns": finished,
         "cpu_ns": cpu_ns,
@@ -520,11 +548,16 @@ def stressed_latency(  ## Carrega, aquece, roda os canários, cronometra as cham
 
 
 def capacity_in_process(  ## A varredura de taxa em processo: carrega, aquece e mede cada taxa numa janela, com uma pausa entre as janelas.
-    config_dir: Path, grid: list[float], window_s: float, refine_steps: int, arrivals: str
+    config_dir: Path,
+    grid: list[float],
+    window_s: float,
+    refine_steps: int,
+    arrivals: str,
+    predictor: str = "pipeline",
 ) -> dict:
     X = np.load(config_dir / "X_test.npy")
     with threadpool_limits(1):
-        predict = make_predict(load_pipeline(config_dir))
+        predict = load_predict(config_dir, predictor)
         for batch in make_batches(X, 1, 200):
             predict(batch)
 
@@ -535,6 +568,7 @@ def capacity_in_process(  ## A varredura de taxa em processo: carrega, aquece e 
 
         rows = sweep(measure, grid, refine_steps)
     return {
+        "preditor": predictor,
         "janela_s": window_s,
         "chegadas": arrivals,
         "taxas": rows,
@@ -601,7 +635,12 @@ def child_main(  ## O ponto de entrada do filho de uma célula: mede e grava `<p
     prefix.parent.mkdir(parents=True, exist_ok=True)
     if args.kind == "latency":
         durations, result = stressed_latency(
-            Path(args.config_dir), args.batch_size, args.n_calls, args.warmup, args.canary_calls
+            Path(args.config_dir),
+            args.batch_size,
+            args.n_calls,
+            args.warmup,
+            args.canary_calls,
+            args.predictor,
         )
         np.save(sibling(prefix, ".npy"), durations)
     elif args.kind == "canary":
@@ -610,7 +649,7 @@ def child_main(  ## O ponto de entrada do filho de uma célula: mede e grava `<p
         grid = rate_grid(args.rate_min, args.rate_max, args.rate_points)
         common = (grid, args.window, args.refine_steps, args.arrivals)
         if args.kind == "capacity-in-process":
-            result = capacity_in_process(Path(args.config_dir), *common)
+            result = capacity_in_process(Path(args.config_dir), *common, args.predictor)
         else:
             result = capacity_http(
                 Path(args.bundle),
@@ -940,6 +979,19 @@ def delegated_controllers(  ## Os controladores do cgroup que o systemd do usuá
         return set()
 
 
+def claim_predictor(  ## Recusa misturar preditores numa pasta: as células válidas de um seriam reaproveitadas pelo outro. Só o direto deixa marca.
+    part_dir: Path, predictor: str
+) -> None:
+    marker = part_dir / PREDICTOR_FILE
+    measured = part_dir.is_dir() and any(part_dir.glob("*.cell.json"))
+    before = marker.read_text().strip() if marker.exists() else ("pipeline" if measured else None)
+    if before not in (None, predictor):
+        sys.exit(f"{part_dir} já tem células do preditor {before}; use outra pasta (--out)")
+    if predictor != "pipeline":
+        part_dir.mkdir(parents=True, exist_ok=True)
+        marker.write_text(predictor + "\n")
+
+
 def preflight(  ## Recusa começar sem as ferramentas dos níveis, sem o controlador `cpu` para as cotas ou sem a verificação de manipulação aprovada.
     cells: Sequence[MatrixCell], out: Path, *, need_check: bool
 ) -> None:
@@ -1015,6 +1067,20 @@ def build_parser(  ## O parser de `python -m edge_bench.matrix`.
     )
     for name in ("capacidade-em-processo", "capacidade-http-loopback"):
         add_capacity_options(sub.choices[name])
+    for name in ("lotes-sem-carga", "capacidade-em-processo"):
+        sub.choices[name].add_argument(
+            "--predictor",
+            choices=PREDICTORS,
+            default="pipeline",
+            help="direto: árvore ou LDA sem o scikit-learn na chamada (conferido contra o Pipeline)",
+        )
+    sub.choices["lotes-sem-carga"].add_argument(
+        "--batch",
+        type=int,
+        action="append",
+        choices=list(ALL_BATCH_CALLS),
+        help="repetível; padrão: 32, 1024 e 18925",
+    )
     sub.choices["capacidade-http-loopback"].add_argument("--client-cpu", default="3")
     sub.choices["capacidade-http-loopback"].add_argument("--port", type=int, default=8769)
     sub.choices["capacidade-http-loopback"].add_argument("--connections", type=int, default=32)
@@ -1036,6 +1102,7 @@ def build_parser(  ## O parser de `python -m edge_bench.matrix`.
     child.add_argument("--bundle")
     child.add_argument("--model")
     child.add_argument("--port", type=int, default=8769)
+    child.add_argument("--predictor", choices=PREDICTORS, default="pipeline")
     child.add_argument("--connections", type=int, default=32)
     child.add_argument("--server-cpu")
     child.add_argument("--client-cpu")
@@ -1086,10 +1153,23 @@ def plan_for(  ## O plano e a pasta da parte pedida na linha de comando.
             **common,
         )
     if args.command == "lotes-sem-carga":
-        return BATCH_SWEEP, plan_batch_sweep(configs_dir, configs, cpus=args.worker_cpus, **common)
+        batches = {b: ALL_BATCH_CALLS[b] for b in args.batch} if args.batch else BATCH_CALLS
+        return BATCH_SWEEP, plan_batch_sweep(
+            configs_dir,
+            configs,
+            batches,
+            cpus=args.worker_cpus,
+            predictor=args.predictor,
+            **common,
+        )
     if args.command == "capacidade-em-processo":
         return CAPACITY_IN_PROCESS, plan_capacity_in_process(
-            configs_dir, configs, cpus=args.worker_cpus, **common, **sweep_options
+            configs_dir,
+            configs,
+            cpus=args.worker_cpus,
+            predictor=args.predictor,
+            **common,
+            **sweep_options,
         )
     return CAPACITY_HTTP, plan_capacity_http(
         args.bundle,
@@ -1118,6 +1198,7 @@ def main(  ## `python -m edge_bench.matrix <parte>|analyze`: mede uma parte no r
         part, cells = plan_for(args)
         need_check = part in (LOAD_LEVELS, DEVICE_PROFILES) and not args.skip_manipulation_check
         preflight(cells, args.out, need_check=need_check)
+        claim_predictor(args.out / part, getattr(args, "predictor", "pipeline"))
         stress = {"cpus": args.stress_cpus, "mqtt_port": args.mqtt_port, "settle_s": args.settle}
         run_matrix(cells, args.out / part, stress=stress, scope=not args.no_scope)
         if part == MANIPULATION:
