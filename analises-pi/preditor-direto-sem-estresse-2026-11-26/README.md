@@ -1,27 +1,36 @@
 # Preditor direto contra o Pipeline, sem estresse (rasp, 2026-11-26)
 
-A árvore de decisão e o LDA chamados **sem o scikit-learn na chamada** (decisão 194): o preditor direto lê os parâmetros
-do Pipeline treinado e prediz em numpy e Python puro. Antes de medir, cada processo confere que as predições são
-idênticas às do Pipeline nas 18.925 linhas do teste; se divergir, o processo recusa subir. Pensado **depois** dos dados
-de 24/11: é análise adicional, fora do protocolo pré-registrado. Tabelas em `tabelas.md` (e em PNG em `figuras/`);
-dados em `dados/`; brutos em `outputs/paper_protocol/device/preditor_direto_sem_estresse/` (não versionado).
+Os 7 modelos chamados **sem o scikit-learn na chamada** (decisões 194 e 195): o preditor direto lê os parâmetros do
+Pipeline treinado e prediz em numpy e Python puro. Antes de medir, cada processo confere que as predições são idênticas
+às do Pipeline nas 18.925 linhas do teste (e, desde a decisão 195, também em 100 linhas chamadas uma a uma); se divergir,
+o processo recusa subir. Pensado **depois** dos dados de 24/11: é análise adicional, fora do protocolo pré-registrado.
+Tabelas em `tabelas.md` (e em PNG em `figuras/`); dados em `dados/`; brutos em `outputs/paper_protocol/device/`
+(`preditor_direto_sem_estresse/`, `preditor_direto_cinco_modelos_sem_estresse/` e
+`preditor_direto_svm_lotes_pequenos_sem_estresse/`, não versionados).
 
 ```bash
-uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/paper_protocol/device/preditor_direto_sem_estresse
+for d in preditor_direto_sem_estresse preditor_direto_cinco_modelos_sem_estresse preditor_direto_svm_lotes_pequenos_sem_estresse; do
+  uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/paper_protocol/device/$d
+done
 uv run python analises-pi/preditor-direto-sem-estresse-2026-11-26/gerar_tabelas_e_figuras.py
 ```
 
 ## O que foi medido
 
-| Parte | Horário | Células | Válidas | O que mede |
+| Rodada (26/11) | Horário | Células | Válidas | O que mede |
 |---|---|---|---|---|
-| `lotes-sem-carga --predictor direto` | 00:31 – 00:40 | 48 (árvore e LDA × B ∈ {1; 32; 1.024; 18.925} × 6 processos) | 48 | latência de uma chamada com B pacotes |
-| `capacidade-em-processo --predictor direto` | 00:40 – 00:55 | 6 (árvore e LDA × 3 processos), `--rate-max 200000` | 6 | maior taxa de chegada (1 pacote por pedido) com fila estável |
+| árvore e LDA, lotes de 1, 32, 1.024 e 18.925 | 00:31 – 00:40 | 48 | 48 | latência de uma chamada com B pacotes |
+| árvore e LDA, capacidade | 00:40 – 00:55 | 6 | 6 | maior taxa de chegada (1 pacote por pedido) com fila estável |
+| GaussianNB, QDA, GB e RF, lotes de 1, 32, 1.024 e 18.925 | 21:26 – 21:56 | 96 | 96 | latência de uma chamada |
+| SVM, lotes de 1 e 32 | 22:02 – 22:17 | 12 | 12 | idem; com o preditor direto o SVM fica lento em lotes grandes, então 1.024 e 18.925 ficaram de fora |
+| GaussianNB, QDA, GB, RF e SVM, capacidade | 22:19 – 22:56 | 15 | 15 | capacidade, `--rate-max 200000` |
 
-Mesmo protocolo das rodadas anteriores (processo novo, núcleo 2, 1 thread, ordem sorteada, condição de referência).
-Nenhuma célula descartada, `throttled` 0x0 em todas, nenhuma falta de página maior, temperatura de 56 a 69 °C.
-**Comparação:** os números do Pipeline vêm de outras sessões (B = 1 de 15/11; os outros lotes e a capacidade de 24/11);
-entre sessões o p95 já variou até 1,8%, muito menos que as diferenças aqui.
+Mesmo protocolo das rodadas anteriores: processo novo, núcleo 2, 1 thread, ordem sorteada, condição de referência.
+Nenhuma célula descartada, nenhuma recusa de paridade, `throttled` 0x0 em todas, nenhuma falta de página maior;
+temperatura antes das células de 54 a 75 °C. **Comparação:** os números do Pipeline vêm de outras sessões (B = 1 de
+15/11; os outros lotes e a capacidade de 24/11 e do complemento de 26/11, ver
+`../lotes-e-capacidade-sem-estresse-2026-11-24/`). Entre sessões o p95 já variou até 1,8%, muito menos que as diferenças
+aqui.
 
 Definições de vazão, tempo até o alarme no pior caso e capacidade como em
 `../lotes-e-capacidade-sem-estresse-2026-11-24/README.md` (decisão 193). 2.035 pacotes/s é o p99 da taxa por segundo na
@@ -29,26 +38,37 @@ captura inteira (decisões 92 e 103), não a taxa de um ataque nem um limite de 
 
 ## Resultados
 
-1. **Com 1 pacote por chamada, o preditor direto sustenta o p99 da taxa por segundo na captura.** Capacidade medida:
-   árvore 16.818 pacotes/s (de 16.818 a 17.298 nos 3 processos), LDA 11.666 — 8,3× e 5,7× de 2.035. O Pipeline, nas
-   mesmas condições, sustenta 278 e 239. Tempo até o alarme no pior caso com 1 pacote: 0,54 ms (árvore) e 0,57 ms (LDA).
-2. **A chamada fica 69× (árvore) e 52× (LDA) mais barata com 1 pacote:** 51,5 µs contra 3.564 µs, e 79,1 µs contra
-   4.132 µs (média). Confirma, por medida, que o custo do Pipeline com 1 pacote era quase todo fixo por chamada.
-3. **Na árvore, o ganho some nos lotes grandes.** O preditor direto percorre a árvore linha a linha em Python
-   (~4 a 5 µs por linha); o scikit-learn percorre em código compilado (~1,8 µs por linha com 18.925). Razão Pipeline ÷ direto: 69× com
-   1 pacote, 25× com 32, 1,2× com 1.024 e **0,33×** com 18.925 (o direto fica 3× mais lento). O LDA direto, todo em
-   numpy, é mais rápido em todos os lotes (52× a 3×).
-4. **A capacidade fica abaixo de 1 ÷ latência média** em 13% (árvore) e 8% (LDA), contra 1% no Pipeline. O laço que
-   gera as chegadas roda no mesmo processo e custa alguns µs por pedido, o que pesa quando a predição custa ~50 µs: a
-   capacidade medida é uma estimativa conservadora do preditor sozinho.
+1. **Com 1 pacote por chamada, 4 dos 7 modelos passam a sustentar o p99 da taxa por segundo na captura.** Capacidade com
+   o preditor direto: árvore 16.818 pacotes/s (8,3× de 2.035), LDA 11.666 (5,7×), QDA 5.306 (2,6×) e GaussianNB 2.857
+   (1,4×). GB (1.722; 0,85×), RF (1.161; 0,57×) e SVM (1.009; 0,50×) ficam abaixo. Com o Pipeline, nenhum passa
+   (44 a 278 pacotes/s). Tempo até o alarme no pior caso, com 1 pacote: 0,54 ms (árvore), 0,57 ms (LDA), 0,68 ms (QDA)
+   e 0,84 ms (GaussianNB).
+2. **O ganho com 1 pacote vai de 7× a 69×,** e é maior onde o custo do Pipeline era quase todo fixo: árvore 69×, LDA 52×,
+   QDA 33×, RF 31×, GaussianNB 17×, GB 7,4× e SVM 6,9× (latência média, Pipeline ÷ direto). No SVM (2.254 vetores de
+   suporte) e no GB (66 árvores), o cálculo do modelo pesa mesmo sem o scikit-learn.
+3. **O Pipeline esconde as diferenças de custo entre os modelos.** Com 1 pacote, pelo Pipeline, 6 modelos ficam entre
+   3,6 e 6,7 ms (o RF, 23 ms): o custo fixo da chamada domina. Pelo preditor direto, vão de 51,5 µs (árvore) a 977 µs
+   (SVM), 19× de diferença. A ordem muda: pelo Pipeline, árvore < LDA < GB < GaussianNB < QDA < SVM < RF; pelo
+   direto, árvore < LDA < QDA < GaussianNB < GB < RF < SVM. A árvore é a mais barata nos dois.
+4. **O ganho some, ou se inverte, nos lotes grandes, nos modelos percorridos em Python.** Árvore, GB e RF percorrem as
+   árvores em Python e o SVM soma o kernel por blocos; o scikit-learn faz isso em código compilado. Razão Pipeline ÷
+   direto com 1.024 e 18.925: árvore 1,21× e 0,34×; GB 0,25× e 0,13×; RF 0,40× e 0,16×; SVM já 0,43× com 32. LDA,
+   GaussianNB e QDA, todos em numpy, ganham em todos os lotes (de 1,26× a 52×). O preditor direto serve para operar
+   pacote a pacote; para lotes grandes, o Pipeline continua melhor nesses quatro modelos.
+5. **A capacidade fica de 0,9% a 14,5% abaixo de 1 ÷ latência média** (no Pipeline, até 1,6%). O laço que gera as
+   chegadas roda no mesmo processo e custa alguns µs por pedido, o que pesa quando a predição é rápida (árvore −13,4%,
+   LDA −7,7%). No RF (−14,5%), com predição de ~0,7 ms, a causa não foi investigada. A capacidade medida é uma
+   estimativa conservadora do preditor sozinho.
 
 ## Limitações
 
-- Só árvore de decisão e LDA; para GB e RF seria preciso percorrer dezenas de árvores.
 - Mesmo regime das rodadas anteriores: um núcleo, sem carga concorrente, chegadas espaçadas por igual, features já
-  extraídas (a extração não foi medida), sem HTTP.
-- **Meia-largura do p95 acima de 1%** em 5 das 8 condições (até ±19,5% no LDA com 1.024, em que há 200 chamadas por
-  processo). Com 1 pacote: árvore ±0,38%, LDA ±1,16%. A média fica dentro de ±2,5% em todas. Capacidade só com 3
-  processos (mediana e amplitude, sem IC).
+  extraídas (a extração não foi medida, ticket 22), sem HTTP.
+- **Meia-largura do p95 acima de 1%** em 15 das 26 condições do preditor direto (até ±19,5% no LDA com 1.024). Com
+  1 pacote, só três passam de 1%: GaussianNB ±2,44%, SVM ±1,30% e LDA ±1,16%. A média fica dentro de ±2,5% em todas.
+  A capacidade tem 3 processos por modelo: mediana e amplitude, sem IC.
+- O SVM direto só foi medido com 1 e 32 pacotes por chamada.
 - O Pipeline continua sendo o artefato treinado e verificado por hash; o preditor direto é derivado dele e só vale
-  enquanto a conferência de paridade passar.
+  enquanto a conferência de paridade passar. No SVM, as predições são idênticas, mas o escore difere em até 5 × 10⁻¹³
+  (a libsvm soma em outra ordem).
+- Nenhum Pareto foi refeito com o preditor direto.
