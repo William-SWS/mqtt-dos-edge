@@ -1120,6 +1120,54 @@ uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/pa
   células válidas), capacidade das 22:50 às 23:08 (9 válidas); nenhuma descartada, nenhum throttling, temperatura antes
   das células de 57 a 77 °C. Análise no PC e tabelas e figuras em
   `analises-pi/lotes-e-capacidade-sem-estresse-2026-11-24/` (`gerar_tabelas_e_figuras.py`, decisão 193).
+- **Complemento (decisão 196, executado em 26 e 27/11):** R = 30 nas 9 condições acima de 1% e a capacidade com o Pipeline
+  dos outros 4 modelos, na mesma pasta (`outputs/device/lotes_e_capacidade_sem_estresse/`). Rodar de novo com
+  `--processes 30` só mede os processos que faltam (as células válidas já gravadas são puladas; conferido no PC em
+  2026-11-26). Antes, copiar `ordem.json` de cada parte para `ordem_2026-11-24.json`, porque cada lançamento o reescreve.
+  O comando está na entrada 14 (rodada conjunta com o preditor direto dos 5 modelos).
+
+#### Roteiro do estresse em etapas, com espera de resfriamento (decisões 197 e 198; 2026-12-01, etapa 0 executada)
+
+`--cool-to` (°C) e `--cool-max-wait` (s, padrão 600) fazem o executor esperar o chip esfriar antes de subir os
+estressores de cada célula, e gravam a espera em cada `.cell.json`. Sem `--cool-to`, nada muda. Alvo de 65 °C e teto
+de 600 s, fixados pela etapa 0 (decisão 198).
+
+- **Etapa 0, medir o resfriamento (~17 min):** depois de `apply`, 5 min parado, 2 min com 3 núcleos a 100% (núcleos 0,
+  2 e 3, como na verificação de 18/11) e 10 min esfriando, uma leitura a cada 10 s em
+  `outputs/device/resfriamento_do_rasp.csv`:
+
+  ```bash
+  L=outputs/device/resfriamento_do_rasp.csv; echo "segundos,fase,temperatura_c,throttled" > $L
+  medir() { for i in $(seq $2); do echo "$SECONDS,$1,$(vcgencmd measure_temp | tr -dc '0-9.'),$(vcgencmd get_throttled | cut -d= -f2)" | tee -a $L; sleep 10; done; }
+  SECONDS=0; medir parado 30
+  taskset -c 0,2,3 stress-ng --cpu 3 --timeout 120s > /dev/null & medir aquecendo 12; wait
+  medir esfriando 60
+  ```
+
+- **Etapa 1, verificação de manipulação** (depois de reboot e `apply`; pasta nova): se não passar, o `run_matrix.sh` para.
+- **Etapas 2a a 2f:** `niveis-de-carga` e depois `perfis-de-dispositivo`, cada um com `--processes` 2, 4 e 6, na mesma
+  pasta. Cada etapa só mede os processos que faltam. **Reboot no começo de cada sessão:** os bits de throttling "já
+  ocorreu" só zeram com reboot, e depois que um acende o executor fica cego a throttling novo nas células seguintes.
+
+  ```bash
+  export PATH=$PATH:/usr/sbin
+  OUT=outputs/device/matriz_de_estresse_com_resfriamento
+  C="--cool-to 65 --cool-max-wait 600"   # alvo e teto da decisão 198
+  bloco() { log=$1; shift; nohup "$@" > "$log" 2>&1 & echo "rodando (pid $!), log em $log"; tail -n +1 -f --pid=$! "$log"; echo "== terminou: $(grep -c ' ok ' "$log") ok, $(grep -cE 'falhou|DESCARTADA' "$log") com problema"; }
+  bloco outputs/device/estresse_etapa1_verificacao_de_manipulacao.log env OUT=$OUT PARTS=verificacao-de-manipulacao EXTRA="$C" edge/scripts/run_matrix.sh
+  bloco outputs/device/estresse_etapa2a_niveis_de_carga_processos_1_e_2.log env OUT=$OUT PARTS=niveis-de-carga EXTRA="$C --processes 2" edge/scripts/run_matrix.sh
+  # 2b: --processes 4 ; 2c: --processes 6 ; 2d, 2e e 2f: PARTS=perfis-de-dispositivo com --processes 2, 4 e 6
+  ```
+
+- **Estimativa (do agente, não medida), sem contar a espera:** etapa 1, ~15 min (21 células); cada etapa de níveis,
+  ~2 h 10 min (98 células); cada etapa de perfis, ~2 h 50 min (56 células). Pela etapa 0, a espera deve ficar em
+  segundos por célula (de 72 °C a 65 °C em ~10 s), não nos 1 a 3 min estimados antes dela.
+- **Execuções no rasp:**
+  - **Etapa 0, 2026-12-01** (sem ventoinha): `outputs/device/resfriamento_do_rasp.csv` (copiado para
+    `outputs/paper_protocol/device/`), 102 leituras. Parado 49,6 a 52,1 °C; com 3 núcleos a 100% por 2 min, até
+    71,5 °C (ainda subindo; 72,0 °C na leitura seguinte); esfriando, 64,7 °C em 10 s, 60,3 °C em 1 min, ~55 °C em
+    ~3 min, depois 52,5 a 56,4 °C. `throttled` 0x0 em todas. Resultado na decisão 198.
+  - Etapas 1 e 2a–2f: ainda não.
 
 ### 14. Preditor direto da árvore e do LDA na matriz (`edge_bench.direct`, `--predictor direto`)
 
@@ -1167,6 +1215,47 @@ divergir dele em alguma linha do teste. Só `LowVariance__DecisionTree` e `LowVa
 
   Execuções no PC (teste, sem valor): 2026-11-26, 1 processo por condição, `--no-scope`: as 20 células de lote e as 5
   de capacidade terminaram `ok`, sem recusa de paridade. Execuções no rasp: nenhuma ainda.
+- **Rodada conjunta no rasp (decisões 195 e 196; executada em blocos, ver abaixo):** os 5 modelos com o preditor direto, a
+  capacidade com o Pipeline dos outros 4 e os processos 07 a 30 das 9 condições acima de 1%. Estimativa: ~3 h 30 min.
+
+  ```bash
+  Q=outputs/device/lotes_e_capacidade_sem_estresse
+  for p in lotes_sem_carga capacidade_em_processo; do cp -n $Q/$p/ordem.json $Q/$p/ordem_2026-11-24.json; done
+  nohup bash -c 'run() { uv run --package edge-bench python -m edge_bench.matrix "$@" --no-analyze; }
+  D=outputs/device/preditor_direto_cinco_modelos_sem_estresse
+  Q=outputs/device/lotes_e_capacidade_sem_estresse
+  M="--config LowVariance__GaussianNB --config LowVariance__QDA --config LowVariance__GradientBoosting --config LowVariance__RandomForest"
+  echo "== preditor direto, lotes, 4 modelos $(date +%T)"; run lotes-sem-carga --out $D --predictor direto $M --batch 1 --batch 32 --batch 1024 --batch 18925
+  echo "== preditor direto, lotes, SVM $(date +%T)"; run lotes-sem-carga --out outputs/device/preditor_direto_svm_lotes_pequenos_sem_estresse --predictor direto --config LowVariance__SVM --batch 1 --batch 32
+  echo "== preditor direto, capacidade, 5 modelos $(date +%T)"; run capacidade-em-processo --out $D --predictor direto $M --config LowVariance__SVM --rate-max 200000
+  echo "== Pipeline, capacidade, 4 modelos $(date +%T)"; run capacidade-em-processo --out $Q --config LowVariance__GaussianNB --config LowVariance__QDA --config LowVariance__SVM --config LowVariance__RandomForest
+  echo "== Pipeline, processos 07 a 30 $(date +%T)"
+  run lotes-sem-carga --out $Q --processes 30 --config LowVariance__DecisionTree --config LowVariance__LDA --batch 1024 --batch 18925
+  run lotes-sem-carga --out $Q --processes 30 --config LowVariance__QDA --batch 32 --batch 1024 --batch 18925
+  run lotes-sem-carga --out $Q --processes 30 --config LowVariance__GaussianNB --batch 18925
+  run lotes-sem-carga --out $Q --processes 30 --config LowVariance__SVM --batch 1024
+  echo "fim=$(date --iso-8601=seconds)"' > outputs/device/preditor_direto_capacidade_e_mais_processos.log 2>&1 &
+  ```
+
+  **Forma em blocos, com o progresso no terminal (usada a partir de 2026-11-26):** a mesma rodada em 5 blocos, um por
+  vez. A função `bloco` lança com `nohup` e mostra o log até o processo terminar (`Ctrl+C` só sai da visualização):
+
+  ```bash
+  R="uv run --package edge-bench python -m edge_bench.matrix"
+  bloco() { log=$1; shift; nohup "$@" > "$log" 2>&1 & echo "rodando (pid $!), log em $log"; tail -n +1 -f --pid=$! "$log"; echo "== terminou: $(grep -c ' ok ' "$log") ok, $(grep -cE 'falhou|DESCARTADA' "$log") com problema"; }
+  bloco outputs/device/bloco2_preditor_direto_lotes_svm.log $R lotes-sem-carga --out outputs/device/preditor_direto_svm_lotes_pequenos_sem_estresse --no-analyze --predictor direto --config LowVariance__SVM --batch 1 --batch 32
+  ```
+
+  Blocos: (1) preditor direto, lotes de GNB, QDA, GB e RF; (2) preditor direto, lotes do SVM; (3) preditor direto,
+  capacidade dos 5; (4) Pipeline, capacidade de GNB, QDA, SVM e RF; (5) Pipeline, processos 07 a 30 das 9 condições.
+  Logs em `outputs/device/blocoN_*.log` e `blocos_2_a_5.log` (os blocos 2 a 5 rodaram em sequência num só `nohup`,
+  pela função `rodar_2_a_5`, que espera o bloco 1 e no fim roda o `restore`).
+- **Execução no rasp (blocos 1 a 5):** 2026-11-26 21:26 a 2026-11-27 00:37, pelo SSH, depois de `apply`. Bloco 1: 96
+  células (21:26 – 21:56); bloco 2: 12 (22:02 – 22:17); bloco 3: 15 (22:19 – 22:56); bloco 4: 12 (22:59 – 23:23);
+  bloco 5: 216 processos novos (23:25 – 00:37). Todas válidas, nenhuma recusa de paridade, `throttled` 0x0; temperatura
+  de 54 a 80 °C (o máximo, 79,9 °C, no fim de uma célula do bloco 5). Análises em
+  `analises-pi/preditor-direto-sem-estresse-2026-11-26/` (os 7 modelos) e
+  `analises-pi/lotes-e-capacidade-sem-estresse-2026-11-24/` (refeita com R = 30 nas 9 condições e a capacidade dos 7).
 
 ---
 

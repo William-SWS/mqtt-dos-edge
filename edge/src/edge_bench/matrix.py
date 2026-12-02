@@ -33,7 +33,7 @@ from edge_bench.loadgen import (
     rate_grid,
     sweep,
 )
-from edge_bench.metrics import platform_meta
+from edge_bench.metrics import platform_meta, read_sensors
 from edge_bench.profile import make_batches, timed_calls
 from edge_bench.stress import (
     BASELINE_LEVEL,
@@ -437,18 +437,41 @@ def already_valid(  ## Se a célula já tem registro válido (então não se sob
     return record if record["ok"] and record["valid"] else None
 
 
-def run_matrix_cell(  ## Roda uma célula com os estressores do nível em volta e grava no registro quem estava vivo no fim e a taxa MQTT obtida.
-    matrix_cell: MatrixCell, out_dir: Path, *, stress: dict, scope: bool = True
+def cool_down(  ## Espera a temperatura do chip cair até `target_c`, por no máximo `max_wait_s`; devolve a espera e a temperatura no fim. Sem sensor, não espera.
+    target_c: float,
+    max_wait_s: float,
+    poll_s: float = 5.0,
+    read: Callable[[], dict] = read_sensors,
+) -> dict:
+    start = time.monotonic()
+    temp = read()["temp_c"]
+    while temp is not None and temp > target_c and time.monotonic() - start + poll_s <= max_wait_s:
+        time.sleep(poll_s)
+        temp = read()["temp_c"]
+    return {
+        "espera_resfriamento_s": round(time.monotonic() - start, 1),
+        "temperatura_apos_espera_c": temp,
+    }
+
+
+def run_matrix_cell(  ## Roda uma célula com os estressores do nível em volta e grava no registro quem estava vivo no fim e a taxa MQTT obtida; com `cooling`, espera o chip esfriar antes de subir os estressores.
+    matrix_cell: MatrixCell,
+    out_dir: Path,
+    *,
+    stress: dict,
+    scope: bool = True,
+    cooling: dict | None = None,
 ) -> dict:
     level = LEVELS_BY_NAME[matrix_cell.level]
     stressors = Stressors(level, out_dir / "estressores", **stress)
     judge = make_judge(matrix_cell.baseline, out_dir)
+    waited = cool_down(**cooling) if cooling else {}
     with stressors:
         record = run_cell(matrix_cell.cell, out_dir, scope=scope, sampler_cpu=None, judge=judge)
         alive = stressors.alive()
         expected = [name for name, _ in stressors.processes]
     extra = stress_record(stressors, alive) | {"estressores": expected}
-    record |= {"nivel": level.name, "perfil": matrix_cell.profile} | extra
+    record |= {"nivel": level.name, "perfil": matrix_cell.profile} | extra | waited
     dead = sorted(set(expected) - set(alive))
     if dead and record["valid"]:
         record |= {"valid": False, "motivo": f"estressor saiu durante a célula: {dead}"}
@@ -459,7 +482,12 @@ def run_matrix_cell(  ## Roda uma célula com os estressores do nível em volta 
 
 
 def run_matrix(  ## Roda as células na ordem do plano; as que falharem ou forem descartadas são refeitas uma vez, no fim.
-    cells: Sequence[MatrixCell], out_dir: Path, *, stress: dict | None = None, scope: bool = True
+    cells: Sequence[MatrixCell],
+    out_dir: Path,
+    *,
+    stress: dict | None = None,
+    scope: bool = True,
+    cooling: dict | None = None,
 ) -> list[dict]:
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "ordem.json").write_text(json.dumps([c.cell.label for c in cells], indent=1))
@@ -473,7 +501,7 @@ def run_matrix(  ## Roda as células na ordem do plano; as que falharem ou forem
             if attempt == 2 and records.get(name, {}).get("ok") and records[name]["valid"]:
                 continue
             record = already_valid(out_dir, matrix_cell.cell) or run_matrix_cell(
-                matrix_cell, out_dir, stress=stress or {}, scope=scope
+                matrix_cell, out_dir, stress=stress or {}, scope=scope, cooling=cooling
             )
             records[name] = record
             flag = (
@@ -1052,6 +1080,14 @@ def build_parser(  ## O parser de `python -m edge_bench.matrix`.
         )
         run.add_argument("--skip-platform-check", action="store_true")
         run.add_argument("--no-analyze", action="store_true", help="só mede; `analyze` no PC")
+        run.add_argument(
+            "--cool-to",
+            type=float,
+            help="antes de cada célula, esperar a temperatura cair até este valor (°C); padrão: sem espera",
+        )
+        run.add_argument(
+            "--cool-max-wait", type=float, default=600.0, help="espera máxima por célula (s)"
+        )
     for name in ("niveis-de-carga", "perfis-de-dispositivo"):
         sub.choices[name].add_argument("--n-calls", type=int, default=10_000)
         sub.choices[name].add_argument("--warmup", type=int, default=200)
@@ -1200,7 +1236,12 @@ def main(  ## `python -m edge_bench.matrix <parte>|analyze`: mede uma parte no r
         preflight(cells, args.out, need_check=need_check)
         claim_predictor(args.out / part, getattr(args, "predictor", "pipeline"))
         stress = {"cpus": args.stress_cpus, "mqtt_port": args.mqtt_port, "settle_s": args.settle}
-        run_matrix(cells, args.out / part, stress=stress, scope=not args.no_scope)
+        cooling = (
+            None
+            if args.cool_to is None
+            else {"target_c": args.cool_to, "max_wait_s": args.cool_max_wait}
+        )
+        run_matrix(cells, args.out / part, stress=stress, scope=not args.no_scope, cooling=cooling)
         if part == MANIPULATION:
             check = analyze_manipulation(args.out)
             print(f"verificação de manipulação: passou = {check['passou']}")

@@ -17,6 +17,7 @@ from edge_bench.matrix import (
     analyze,
     analyze_manipulation,
     check_manipulation,
+    cool_down,
     discard_reasons,
     manipulation_verdict,
     parse_label,
@@ -331,3 +332,16 @@ def test_capacity_http_part_end_to_end(bundle_dir: Path, tmp_path: Path):
     result = records[0]["result"]
     assert result["capacidade_rps"] == pytest.approx(20) and result["threads"] in ([], [1])
     assert all(row["status_http"] == [200] for row in result["taxas"])
+
+
+def test_cool_down_waits_until_the_target_or_the_limit():
+    temps = iter([72.0, 68.0, 64.0, 60.0])
+    waited = cool_down(65.0, 60.0, poll_s=0.0, read=lambda: {"temp_c": next(temps)})
+    assert waited["temperatura_apos_espera_c"] == 64.0
+
+    hot = cool_down(65.0, 0.0, poll_s=0.0, read=lambda: {"temp_c": 80.0})
+    assert hot["temperatura_apos_espera_c"] == 80.0 and hot["espera_resfriamento_s"] < 1
+
+    assert (
+        cool_down(65.0, 60.0, read=lambda: {"temp_c": None})["temperatura_apos_espera_c"] is None
+    )
