@@ -1,0 +1,71 @@
+{
+ "medianas_us": {
+  "cpu-100pct-e-1536-mib-ocupados": {
+   "cpu_us": 12955.4165,
+   "mem_us": 24656.2315
+  },
+  "cpu-100pct-e-6144-mib-ocupados": {
+   "cpu_us": 12738.398000000001,
+   "mem_us": 24378.5185
+  },
+  "cpu-100pct-e-mqtt-130-msg-s": {
+   "cpu_us": 12949.8425,
+   "mem_us": 24724.5375
+  },
+  "cpu-100pct-e-mqtt-2000-msg-s": {
+   "cpu_us": 12967.481500000002,
+   "mem_us": 25401.944
+  },
+  "cpu-dois-nucleos-100pct": {
+   "cpu_us": 12721.111,
+   "mem_us": 24514.768
+  },
+  "cpu-dois-nucleos-50pct": {
+   "cpu_us": 12917.4445,
+   "mem_us": 24169.120499999997
+  },
+  "cpu-ram-banda-de-memoria-e-cartao": {
+   "cpu_us": 12801.454,
+   "mem_us": 40077.037
+  },
+  "sem-carga": {
+   "cpu_us": 12743.426,
+   "mem_us": 23992.370499999997
+  }
+ },
+ "ordem_verificada": [
+  "sem-carga",
+  "cpu-dois-nucleos-50pct",
+  "cpu-dois-nucleos-100pct",
+  "cpu-100pct-e-1536-mib-ocupados",
+  "cpu-ram-banda-de-memoria-e-cartao"
+ ],
+ "faltam": [],
+ "verificacoes": {
+  "cpu_us": {
+   "ordem_relaxada": true,
+   "ultimo_acima_do_penultimo": false,
+   "ultimo_claramente_acima_do_primeiro": false,
+   "razoes": [
+    1.0,
+    1.0136555507129716,
+    0.9982489010412114,
+    1.0166352831648255,
+    1.0045535635393497
+   ]
+  },
+  "mem_us": {
+   "ordem_relaxada": true,
+   "ultimo_acima_do_penultimo": true,
+   "ultimo_claramente_acima_do_primeiro": true,
+   "razoes": [
+    1.0,
+    1.0073669252481743,
+    1.0217734841999044,
+    1.027669671073144,
+    1.670407557269091
+   ]
+  }
+ },
+ "passou": true
+}

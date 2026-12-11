@@ -16,7 +16,9 @@ from edge_bench.matrix import (
     MatrixCell,
     analyze,
     analyze_manipulation,
+    build_parser,
     check_manipulation,
+    condition_resources,
     cool_down,
     discard_reasons,
     manipulation_verdict,
@@ -28,8 +30,10 @@ from edge_bench.matrix import (
     plan_load_levels,
     plan_manipulation_check,
     preflight,
+    resource_summary,
     run_matrix,
     thermal_drift,
+    timeline,
 )
 from edge_bench.stress import (
     BASELINE_LEVEL,
@@ -67,7 +71,7 @@ def canary_result(  ## O resultado de uma célula de latência com os canários 
 
 def test_levels_are_declared_once():
     names = [level.name for level in LEVELS]
-    assert len(names) == len(set(names)) == 7
+    assert len(names) == len(set(names)) == 8
     assert names[0] == BASELINE_LEVEL and LEVELS_BY_NAME[BASELINE_LEVEL] == Level(BASELINE_LEVEL)
     rates = sorted(level.mqtt_rate for level in LEVELS if level.mqtt_rate)
     assert rates == [130, 2000]
@@ -121,6 +125,18 @@ def test_matrix_batch_sweep_only_without_load(tmp_path: Path):
     assert load == plan_load_levels(tmp_path)
     check = plan_manipulation_check()
     assert len(check) == len(LEVELS) * 3 and all(c.cell.child[0] == "canary" for c in check)
+    every = (1, 32, 1024, 18925)
+    load_batches = plan_load_levels(tmp_path, (TREE,), batches=every)
+    profile_batches = plan_device_profiles(tmp_path, (TREE,), batches=every, n_calls=500)
+    assert len(load_batches) == len(LEVELS) * 4 * 6
+    assert len(profile_batches) == len(PROFILES) * 4 * 6
+    calls = {
+        parse_label(c.cell.label)["lote"]: c.cell.child[c.cell.child.index("--n-calls") + 1]
+        for c in profile_batches
+    }
+    assert calls == {1: "500", 32: "2000", 1024: "200", 18925: "20"}
+    args = build_parser().parse_args(["niveis-de-carga", "--batch", "1", "--batch", "1024"])
+    assert args.batch == [1, 1024]
     capacity = plan_capacity_in_process(tmp_path) + plan_capacity_http(tmp_path)
     assert all(c.baseline for c in capacity) and len(capacity) == 2 * len(CONFIGS) * 3
 
@@ -345,3 +361,101 @@ def test_cool_down_waits_until_the_target_or_the_limit():
     assert (
         cool_down(65.0, 60.0, read=lambda: {"temp_c": None})["temperatura_apos_espera_c"] is None
     )
+
+
+def test_sampler_is_off_by_default_and_reaches_the_cells():
+    levels = plan_load_levels(Path("configs"), (TREE,), (BASELINE_LEVEL,), processes=1)
+    profiles = plan_device_profiles(Path("configs"), (TREE,), processes=1)
+    assert not any(c.cell.sampler for c in levels + profiles)
+    on = plan_device_profiles(Path("configs"), (TREE,), processes=1, sampler=True)
+    assert all(c.cell.sampler for c in on)
+    assert [c.cell.child for c in on] == [c.cell.child for c in profiles]
+
+    parser = build_parser()
+    default = parser.parse_args(["perfis-de-dispositivo"])
+    assert default.sampler is False
+    chosen = parser.parse_args(["niveis-de-carga", "--sampler"])
+    assert chosen.sampler is True and chosen.sampler_cpu == "1"
+
+
+def test_resource_summary_reads_the_sampler(tmp_path: Path):
+    prefix = tmp_path / "celula"
+    assert set(resource_summary(prefix).values()) == {None}
+    samples = [
+        {"type": "meta"},
+        {"type": "sample", "cg_peak_b": 100 * 2**20, "proc_pss_b": 80 * 2**20, "temp_c": 70.0,
+         "freq_khz": 1_800_000, "throttled": "0xe0000"},
+        {"type": "sample", "cg_peak_b": 120 * 2**20, "proc_pss_b": 90 * 2**20, "temp_c": 81.0,
+         "freq_khz": 1_500_000, "throttled": "0xe0008"},
+        {"type": "end"},
+    ]  # fmt: skip
+    (tmp_path / "celula.resources.ndjson").write_text("\n".join(json.dumps(x) for x in samples))
+    summary = resource_summary(prefix)
+    assert summary["amostras_do_medidor"] == 2
+    assert summary["pico_memoria_cgroup_mib"] == 120 and summary["pss_max_mib"] == 90
+    assert summary["temperatura_max_durante_c"] == 81.0
+    assert summary["frequencia_min_durante_mhz"] == 1500
+    assert summary["amostras_em_throttling"] == 1
+    assert summary["relogio_arm_min_durante_mhz"] is None
+
+    rows = [summary, resource_summary(tmp_path / "sem_medidor")]
+    condition = condition_resources(rows)
+    assert condition["pico_memoria_cgroup_mib_mediana"] == 120
+    assert condition["amostras_em_throttling_total"] == 1
+    assert set(condition_resources([rows[1]]).values()) == {None}
+
+
+def test_board_columns_rates_and_timeline(tmp_path: Path):
+    prefix = tmp_path / "celula"
+    base = {"type": "sample", "temp_c": 50.0, "arm_clock_hz": 2_400_000_000, "pmic_power_w": 4.0,
+            "fan_rpm": 2500, "proc_rss_peak_b": 100 * 2**20, "sys_mem_available_b": 6000 * 2**20,
+            "cg_swap_current_b": 0, "cg_oom_kills": 0}  # fmt: skip
+    samples = [
+        base | {"t_ns": 1_000_000_000, "cpu_core_util_pct": [10.0, 0.0, 100.0, 50.0],
+                "sys_mem_psi_some_us": 0, "net": {"lo": {"rx_b": 0, "tx_b": 0}}},
+        base | {"t_ns": 3_000_000_000, "cpu_core_util_pct": [30.0, 0.0, 100.0, 50.0],
+                "pmic_power_w": 6.0, "temp_c": 60.0, "sys_mem_psi_some_us": 200_000,
+                "net": {"lo": {"rx_b": 2000, "tx_b": 1000}}},
+    ]  # fmt: skip
+    (tmp_path / "celula.resources.ndjson").write_text("\n".join(json.dumps(x) for x in samples))
+    summary = resource_summary(prefix)
+    assert summary["relogio_arm_min_durante_mhz"] == 2400
+    assert summary["potencia_media_durante_w"] == pytest.approx(5.0)
+    assert summary["ocupacao_media_cpu0_pct"] == pytest.approx(20.0)
+    assert summary["pressao_mem_sistema_pct"] == pytest.approx(10.0)
+    assert summary["rede_lo_rx_bytes_s"] == pytest.approx(1000.0)
+    assert summary["mortes_por_falta_de_memoria"] == 0
+
+    durations_us = np.array([600_000.0, 600_000.0, 300_000.0, 900_000.0])
+    rows = timeline(prefix, durations_us, t0_ns=0)
+    assert [r["segundo"] for r in rows] == [0, 1, 2]
+    assert [r["chamadas"] for r in rows] == [1, 2, 1]
+    assert rows[0]["temp_c"] == 50.0 and rows[2]["temp_c"] == 60.0
+    assert rows[1]["ocupacao_cpu2_pct"] == 100.0
+    assert timeline(tmp_path / "sem_medidor", durations_us, 0)[0].keys() == {
+        "segundo",
+        "chamadas",
+        "p50_us",
+        "p95_us",
+        "media_us",
+    }
+
+
+def test_batches_under_load_have_their_own_reference(config_dir: Path, tmp_path: Path):
+    cells = plan_load_levels(
+        config_dir.parent, (TREE,), (BASELINE_LEVEL,), processes=2, n_calls=40, warmup=5,
+        batches=(1, 32),
+    )  # fmt: skip
+    cells = [
+        MatrixCell(c.cell._replace(child=[*c.cell.child[:-1], "2"]), c.level)
+        if "--canary-calls" in c.cell.child[-2:]
+        else c
+        for c in cells
+    ]
+    out = tmp_path / "matriz"
+    assert all(r["ok"] and r["valid"] for r in run_matrix(cells, out / LOAD_LEVELS, scope=False))
+    summary = analyze(out, n_boot=50)
+    rows = {r["lote"]: r for r in summary[LOAD_LEVELS]["por_condicao"]}
+    assert rows[32]["degradacao_p95"] == pytest.approx(1.0)
+    assert rows[1]["degradacao_p95"] == pytest.approx(1.0)
+    assert (out / f"{LOAD_LEVELS}_linha_do_tempo.csv").exists()

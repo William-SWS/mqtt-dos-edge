@@ -1169,6 +1169,136 @@ de 600 s, fixados pela etapa 0 (decisão 198).
     ~3 min, depois 52,5 a 56,4 °C. `throttled` 0x0 em todas. Resultado na decisão 198.
   - Etapas 1 e 2a–2f: ainda não.
 
+#### Roteiro noturno do estresse, com pausa entre as etapas (decisões 199 a 202; 2026-12-02)
+
+As etapas rodam em sequência num script (`outputs/device/estresse_noite.sh`, criado no rasp pelo bloco abaixo, não
+versionado). Proteções:
+
+- **Pausa de resfriamento entre etapas:** no mínimo 5 min e depois até a temperatura cair a 55 °C (o patamar de
+  repouso da etapa 0 depois de `apply`), com teto de 15 min. A espera de 65 °C antes de cada célula (decisão 198)
+  continua.
+- **Nada interrompe a corrida (decisão 201):** verificação de manipulação reprovada, throttling e erro de uma etapa viram
+  `AVISO` no log da corrida, e o script segue para a próxima etapa. As etapas 2 usam `--skip-manipulation-check`; o
+  resultado da verificação (etapa 1, 2026-12-01) entra na análise final. Depois do primeiro throttling, os bits de "já
+  ocorreu" ficam acesos até um reboot e o throttling novo deixa de ser detectado; as células gravam o `throttled` de
+  antes, então a análise separa as medidas depois do primeiro aviso.
+- **Uma corrida só (decisão 200):** as etapas 2a a 2f em sequência (a etapa 1 já rodou), ~15 h com as pausas
+  (estimativa do agente, não medida; a RandomForest com um quinto de núcleo pode alongar). Começa à noite e termina no
+  dia seguinte.
+- O `restore` fica para depois do fim: ele usa `sudo`, que pode pedir senha sem terminal.
+
+Testado no PC (2026-12-01) com `vcgencmd` e `run_matrix.sh` falsos: sequência normal com pausas, parada por erro,
+parada por throttling e etapa desconhecida.
+
+```bash
+# rasp: reboot antes
+sudo reboot
+```
+
+```bash
+# rasp, depois de reconectar
+cd ~/mqtt-dos-edge
+vcgencmd get_throttled                                   # esperado 0x0
+systemctl is-active mosquitto                            # esperado: inactive
+cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers   # precisa ter cpu e memory
+{ [ ! -e outputs/device/platform_before.txt ] || edge/scripts/platform_setup.sh restore; } && edge/scripts/platform_setup.sh apply
+cat > outputs/device/estresse_noite.sh <<'EOF'
+#!/bin/bash
+# Etapas do estresse em sequência, sem parar: uso `bash outputs/device/estresse_noite.sh 2a 2b 2c 2d 2e 2f`.
+# Nada interrompe a corrida: verificação reprovada, throttling e erro viram aviso no log, para a análise.
+cd "$(dirname "$0")/../.." || exit 1
+export PATH=$PATH:/usr/sbin
+OUT=outputs/device/matriz_de_estresse_com_resfriamento
+C="--cool-to 65 --cool-max-wait 600"
+SEM_TRAVA="--skip-manipulation-check${COM_MEDIDOR:+ --sampler}"   # COM_MEDIDOR=1 liga o medidor nas etapas 2
+PAUSA_MIN_S=${PAUSA_MIN_S:-300}; PAUSA_MAX_S=${PAUSA_MAX_S:-900}; ALVO_PAUSA_C=${ALVO_PAUSA_C:-55}
+temp() { vcgencmd measure_temp | tr -dc '0-9.'; }
+throttled() { vcgencmd get_throttled | cut -d= -f2; }
+esfriar() {
+  local t0=$SECONDS
+  sleep "$PAUSA_MIN_S"
+  while awk "BEGIN{exit !($(temp) > $ALVO_PAUSA_C)}" 2>/dev/null && [ $((SECONDS - t0)) -lt "$PAUSA_MAX_S" ]; do sleep 15; done
+  echo "   pausa de $((SECONDS - t0)) s; temperatura $(temp) °C"
+}
+for e in "$@"; do
+  case $e in
+    1)  parte=verificacao-de-manipulacao; extra="";                          log=estresse_etapa1_verificacao_de_manipulacao ;;
+    2a) parte=niveis-de-carga;            extra="--processes 2 $SEM_TRAVA"; log=estresse_etapa2a_niveis_de_carga_processos_1_e_2 ;;
+    2b) parte=niveis-de-carga;            extra="--processes 4 $SEM_TRAVA"; log=estresse_etapa2b_niveis_de_carga_processos_3_e_4 ;;
+    2c) parte=niveis-de-carga;            extra="--processes 6 $SEM_TRAVA"; log=estresse_etapa2c_niveis_de_carga_processos_5_e_6 ;;
+    2d) parte=perfis-de-dispositivo;      extra="--processes 2 $SEM_TRAVA"; log=estresse_etapa2d_perfis_de_dispositivo_processos_1_e_2 ;;
+    2e) parte=perfis-de-dispositivo;      extra="--processes 4 $SEM_TRAVA"; log=estresse_etapa2e_perfis_de_dispositivo_processos_3_e_4 ;;
+    2f) parte=perfis-de-dispositivo;      extra="--processes 6 $SEM_TRAVA"; log=estresse_etapa2f_perfis_de_dispositivo_processos_5_e_6 ;;
+    *)  echo "== etapa desconhecida: $e"; exit 2 ;;
+  esac
+  log=outputs/device/$log.log
+  t=$(throttled)
+  [ "$t" = 0x0 ] || echo "== AVISO antes da etapa $e: throttled $t; throttling novo não é mais detectado até um reboot"
+  echo "== etapa $e começou $(date +%T), $(temp) °C; log em $log"
+  if ! env OUT=$OUT PARTS=$parte EXTRA="$C $extra" edge/scripts/run_matrix.sh > "$log" 2>&1; then
+    echo "== AVISO: a etapa $e terminou com erro $(date +%T); seguindo para a próxima. Final do log:"; tail -n 3 "$log"
+  fi
+  echo "== etapa $e terminou $(date +%T): $(grep -c ' ok ' "$log") ok, $(grep -cE 'falhou|DESCARTADA' "$log") com problema"
+  esfriar
+done
+echo "== fim $(date +%T); throttled $(throttled)"
+EOF
+nohup bash outputs/device/estresse_noite.sh 2a 2b 2c 2d 2e 2f > outputs/device/estresse_noite.log 2>&1 &
+tail -f outputs/device/estresse_noite.log                # Ctrl+C só para de olhar; a bateria continua
+```
+
+```bash
+# rasp, quando o log terminar em "== fim"
+cd ~/mqtt-dos-edge
+cat outputs/device/estresse_noite.log
+grep AVISO outputs/device/estresse_noite.log
+vcgencmd get_throttled
+edge/scripts/platform_setup.sh restore
+```
+
+```bash
+# PC, depois da corrida
+cd ~/Projects/mqtt-dos-edge
+rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device/matriz_de_estresse_com_resfriamento outputs/paper_protocol/device/
+rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device/estresse_*.log outputs/paper_protocol/device/
+uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/paper_protocol/device/matriz_de_estresse_com_resfriamento
+```
+
+Para refazer etapas (por exemplo, se o rasp desligar no meio): `restore`, `sudo reboot`, `apply` e o mesmo `nohup` só
+com as etapas que faltam (o script já existe no rasp), por exemplo
+`bash outputs/device/estresse_noite.sh 2d 2e 2f > outputs/device/estresse_noite_retomada.log`. As células válidas já
+gravadas são puladas. Para pausas mais longas: `PAUSA_MIN_S=600 nohup bash ...`.
+
+- **Perfis com o medidor (decisão 202):** `COM_MEDIDOR=1` acrescenta `--sampler` às etapas 2. Troca automática da
+  corrida de 2026-12-02, sem reboot (o medidor lê o throttling "acontecendo agora" a cada segundo, então os bits presos
+  não cegam a detecção): `rsync` do `edge` do PC (o `rsync` troca cada arquivo de uma vez, e o padrão não muda as
+  células da 2c), depois no rasp:
+
+  ```bash
+  cd ~/mqtt-dos-edge
+  sed 's|^SEM_TRAVA="--skip-manipulation-check"$|SEM_TRAVA="--skip-manipulation-check --sampler"|' outputs/device/estresse_noite.sh > outputs/device/estresse_perfis.sh
+  cat > outputs/device/trocar_para_perfis.sh <<'EOF'
+  #!/bin/bash
+  # Espera a etapa 2c terminar, para a corrida antiga na pausa e roda os perfis com o medidor.
+  cd "$(dirname "$0")/../.." || exit 1
+  until grep -q "etapa 2c terminou" outputs/device/estresse_noite.log; do sleep ${ESPERA_S:-30}; done
+  pkill -f '^bash outputs/device/estresse_noite\.sh' && echo "== corrida antiga parada $(date +%T)"
+  sleep ${PAUSA_S:-300}
+  COM_MEDIDOR=1 bash outputs/device/estresse_perfis.sh 2d 2e 2f
+  EOF
+  nohup bash outputs/device/trocar_para_perfis.sh > outputs/device/estresse_noite_perfis.log 2>&1 &
+  ```
+
+  Testado no PC (2026-12-02) com scripts de mentira: a corrida antiga parou na pausa depois de "2c terminou" e a nova
+  começou com `--sampler`. Nunca sobrescrever o `estresse_noite.sh` enquanto ele roda: o bash lê o script aos poucos.
+- **Execuções no rasp:**
+  - **2026-12-01, 22:32 – 23:06, etapa 1 pela primeira versão do script** (que parava na reprovação), sem ventoinha,
+    com `--cool-to 65`: 21 células, todas `ok`, `throttled` 0x0 do começo ao fim, células terminando entre 66 e 78 °C.
+    `passou = False`. Canário de memória (× sem carga, na ordem dos 5 níveis): 1,00; 1,02; 1,05; 1,05; 1,72, ordem
+    respeitada. Canário de CPU: 1,00; 1,00; 1,04; 0,996; 1,01, quase plano (o núcleo medido não tem estressor);
+    `cpu-dois-nucleos-100pct` ficou 4,2% acima de `cpu-100pct-e-1536-mib-ocupados`, mais que os 2% de tolerância, e
+    só isso reprovou. O script parou antes da etapa 2a. Seguimento na decisão 201.
+
 ### 14. Preditor direto da árvore e do LDA na matriz (`edge_bench.direct`, `--predictor direto`)
 
 As mesmas partes `lotes-sem-carga` e `capacidade-em-processo` da entrada 13, chamando o modelo sem o scikit-learn na
@@ -1256,6 +1386,77 @@ divergir dele em alguma linha do teste. Só `LowVariance__DecisionTree` e `LowVa
   de 54 a 80 °C (o máximo, 79,9 °C, no fim de uma célula do bloco 5). Análises em
   `analises-pi/preditor-direto-sem-estresse-2026-11-26/` (os 7 modelos) e
   `analises-pi/lotes-e-capacidade-sem-estresse-2026-11-24/` (refeita com R = 30 nas 9 condições e a capacidade dos 7).
+
+### 15. Bateria completa de inferência no rasp 5 (`run_complete_battery.sh`, `edge_bench.matrix` com `--batch` e `--sampler`)
+
+Decisão 203. Custo do medidor, verificação de manipulação e, com o medidor ligado em todas as células, os perfis de
+dispositivo (4) e os níveis de carga (8) × 7 modelos × lotes 1, 32, 1.024 e 18.925 × 6 processos, em três rodadas
+alternadas. Nada interrompe a corrida; relançar o mesmo comando retoma de onde parou.
+
+- **Código:** `edge/scripts/run_complete_battery.sh`; `--batch` em `niveis-de-carga` e `perfis-de-dispositivo`
+  (`edge/src/edge_bench/matrix.py`); medidor ampliado em `edge/src/edge_bench/metrics.py` e `sampler.py` (campos novos
+  em `edge/metrics_dictionary.csv`); nível `cpu-100pct-e-6144-mib-ocupados` em `stress.py`.
+- **Saídas no rasp:** `outputs/device/bateria_completa_rasp5/` (`host.txt`, `custo_do_medidor/`,
+  `verificacao_de_manipulacao/`, `perfis_de_dispositivo/`, `niveis_de_carga/`, um `etapa_*.log` por etapa) e o log
+  geral `outputs/device/bateria_completa.log`. No PC, o `analyze` grava `*_por_condicao.csv`, `*_por_processo.csv` e
+  `*_linha_do_tempo.csv`.
+
+```bash
+# PC: levar o código novo ao rasp
+cd ~/Projects/mqtt-dos-edge
+rsync -av --exclude __pycache__ edge/ larces@100.97.210.57:~/mqtt-dos-edge/edge/
+```
+
+```bash
+# rasp: preparar e rodar o teste rápido (~10 min; só a árvore, 1 processo, poucas chamadas)
+cd ~/mqtt-dos-edge
+vcgencmd get_throttled                                   # esperado 0x0
+systemctl is-active mosquitto                            # esperado: inactive
+which stress-ng mosquitto                                # os dois precisam existir
+cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers   # precisa ter cpu e memory
+{ [ ! -e outputs/device/platform_before.txt ] || edge/scripts/platform_setup.sh restore; } && edge/scripts/platform_setup.sh apply
+TESTE_RAPIDO=1 edge/scripts/run_complete_battery.sh 2>&1 | tee outputs/device/bateria_completa_teste_rapido.log
+```
+
+```bash
+# PC: trazer o teste rápido para conferir antes da corrida longa
+rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device/bateria_completa_rasp5_teste_rapido outputs/paper_protocol/device/
+rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device/bateria_completa_teste_rapido.log outputs/paper_protocol/device/
+```
+
+```bash
+# rasp: corrida inteira, depois do teste rápido conferido
+cd ~/mqtt-dos-edge
+nohup edge/scripts/run_complete_battery.sh > outputs/device/bateria_completa.log 2>&1 &
+tail -f outputs/device/bateria_completa.log              # Ctrl+C só para de olhar
+# quando o log terminar em "== fim":
+grep AVISO outputs/device/bateria_completa.log
+edge/scripts/platform_setup.sh restore
+```
+
+```bash
+# PC, depois da corrida
+rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device/bateria_completa_rasp5 outputs/paper_protocol/device/
+rsync -av larces@100.97.210.57:~/mqtt-dos-edge/outputs/device/bateria_completa.log outputs/paper_protocol/device/
+uv run --package edge-bench python -m edge_bench.matrix analyze --out outputs/paper_protocol/device/bateria_completa_rasp5
+uv run --package edge-bench python -m edge_bench.validation analyze --out outputs/paper_protocol/device/bateria_completa_rasp5/custo_do_medidor
+```
+
+- **Execuções no rasp:**
+  - **2026-12-08, 10:52 – 11:01, teste rápido (`TESTE_RAPIDO=1`)**, rasp 5 com ventoinha, governor `performance`: 58
+    células, todas válidas, `throttled` 0x0, 48,5 a 60,1 °C, cobertura do medidor de 95% a 99,6%. Todos os campos novos
+    preenchidos (relógio real 2.400 MHz, ventoinha ~2.600 rpm, potência do PMIC 1,8 a 5,0 W, ocupação de cada núcleo,
+    rede). MQTT obtido 130,1 e 2.000,1 msg/s. Árvore com B = 1 sem carga: média 447 µs (rasp 4: 3.556 µs). Pico de RSS
+    da árvore até 200 MiB (B = 18.925). Verificação de manipulação `passou = True` (1 processo, 20 chamadas: só teste).
+  - **2026-12-08 11:37 – 2026-12-09 00:55, bateria completa**, rasp 5 com ventoinha, governor `performance`, rodando
+    com `nohup` (sobreviveu a uma queda do SSH). Custo do medidor 20 células, verificação de manipulação 24, perfis
+    672 e níveis 1.344, **todas válidas, nenhuma com problema**, nenhum AVISO. Temperatura de 45,8 a 68,3 °C,
+    `throttled` 0x0 em todas as células, relógio real 2.400 MHz o tempo todo, espera de resfriamento total de 21 min,
+    ventoinha de ~2.650 rpm (perfis) a ~5.000 rpm (níveis com carga). Custo do medidor +0,17 µs no p95 da árvore
+    (fundir); manipulação `passou = True`. Análise, tabelas, figuras e relatório (WordCraft, template de relatório
+    livre) em `analises-pi/bateria-completa-rasp5-2026-12-08/` (`gerar_tabelas_e_figuras.py` e `gerar_relatorio.py`).
+- Testado no PC (2026-12-05): perfil sem limite e meio núcleo, lotes 1 e
+  18.925, com escopo do systemd e medidor; a cota de meio núcleo apareceu como ~54% de ocupação no núcleo 2.
 
 ---
 

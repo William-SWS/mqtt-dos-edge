@@ -8,16 +8,27 @@ from edge_bench import metrics, sampler
 from edge_bench.metrics import (
     CgroupError,
     CgroupV2,
+    core_util_pct,
     kernel_at_least,
     max_core_util_pct,
     parse_flat_keyed,
+    parse_net_dev,
+    parse_pmic,
     parse_pressure,
     platform_meta,
+    read_board,
     read_core_ticks,
     read_process,
 )
 
 PID = 4242
+PMIC = (
+    "     3V7_WL_SW_A current(0)=0.50000000A\n"
+    "       VDD_CORE_A current(1)=2.00000000A\n"
+    "     3V7_WL_SW_V volt(8)=1.00000000V\n"
+    "       VDD_CORE_V volt(9)=0.80000000V\n"
+    "         EXT5V_V volt(24)=5.10000000V\n"
+)
 DICTIONARY = Path(__file__).resolve().parents[1] / "metrics_dictionary.csv"
 STAT = (
     "4242 (uvicorn (worker)) S 1 4242 4242 0 -1 4194304 1500 0 3 0 70 20 0 0 20 0 1 0 100 1000 200"
@@ -50,6 +61,21 @@ def make_tree(  ## Um /proc, um /sys e um /sys/fs/cgroup simulados, com o worker
         (proc / who / "cgroup").write_text(f"0::/user.slice/{cgroup}\n")
     (proc / str(PID) / "stat").write_text(STAT)
     (proc / str(PID) / "smaps_rollup").write_text("Rss:  900 kB\nPss:  600 kB\n")
+    (proc / str(PID) / "status").write_text(
+        "Name:\tpython\nVmHWM:\t  2000 kB\nVmRSS:\t  1500 kB\n"
+        "voluntary_ctxt_switches:\t7\nnonvoluntary_ctxt_switches:\t3\n"
+    )
+    (proc / "meminfo").write_text(
+        "MemTotal:  8000 kB\nMemAvailable:  6000 kB\nSwapTotal:  2000 kB\nSwapFree:  1500 kB\n"
+    )
+    (proc / "loadavg").write_text("1.25 0.80 0.40 2/300 4242\n")
+    (proc / "net").mkdir()
+    (proc / "net/dev").write_text(
+        "Inter-|   Receive                            |  Transmit\n"
+        " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets\n"
+        "    lo:     100      2    0    0    0     0          0         0      100      2"
+        "    0    0    0     0       0          0\n"
+    )
     (proc / "pressure").mkdir()
     (proc / "pressure/cpu").write_text("some avg10=1.00 avg60=0.50 avg300=0.10 total=999\n")
     (proc / "stat").write_text(
@@ -153,8 +179,16 @@ def test_snapshot_fields(tmp_path):
         "cg_cpu_user_us": 300,
         "cg_cpu_system_us": 200,
         "cg_nr_throttled": 2,
+        "cg_throttled_us": 0,
+        "cg_swap_current_b": None,
+        "cg_mem_max_events": None,
+        "cg_oom_kills": None,
         "cg_cpu_psi_some_us": 123,
+        "cg_mem_psi_some_us": None,
+        "cg_io_psi_some_us": None,
         "sys_cpu_psi_some_us": 999,
+        "sys_mem_psi_some_us": None,
+        "sys_io_psi_some_us": None,
     }
 
 
@@ -182,7 +216,40 @@ def test_process_stat_survives_a_name_with_spaces_and_parentheses(tmp_path):
         "proc_utime_ticks": 70,
         "proc_stime_ticks": 20,
         "proc_pss_b": 600 * 1024,
+        "proc_rss_b": 1500 * 1024,
+        "proc_rss_peak_b": 2000 * 1024,
+        "proc_voluntary_switches": 7,
+        "proc_involuntary_switches": 3,
     }
+
+
+def test_board_reads_memory_load_network_fan_and_pmic(tmp_path, monkeypatch):
+    _, proc, sys_root = make_tree(tmp_path)
+    fan = sys_root / "class/hwmon/hwmon2"
+    fan.mkdir(parents=True)
+    (fan / "fan1_input").write_text("2582\n")
+    (fan / "pwm1").write_text("75\n")
+    monkeypatch.setattr(metrics, "vcgencmd", lambda *a: "1500016128")
+    monkeypatch.setattr(metrics, "vcgencmd_raw", lambda *a: PMIC)
+    board = read_board(sys_root, proc)
+    assert board == {
+        "arm_clock_hz": 1500016128,
+        "fan_rpm": 2582,
+        "fan_pwm": 75,
+        "pmic_power_w": pytest.approx(0.5 * 1.0 + 2.0 * 0.8),
+        "sys_mem_available_b": 6000 * 1024,
+        "sys_swap_used_b": 500 * 1024,
+        "sys_load_1m": 1.25,
+        "net": {"lo": {"rx_b": 100, "rx_pkts": 2, "tx_b": 100, "tx_pkts": 2}},
+    }
+
+
+def test_board_without_sources_is_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(metrics, "vcgencmd", lambda *a: None)
+    monkeypatch.setattr(metrics, "vcgencmd_raw", lambda *a: None)
+    board = read_board(tmp_path / "sys", tmp_path / "proc")
+    assert board == dict.fromkeys(board, None) | {"net": {}}
+    assert parse_pmic("nada") is None and parse_net_dev(None) == {}
 
 
 def test_process_that_exited_raises_os_error(tmp_path):
@@ -198,6 +265,7 @@ def test_core_utilization_is_the_busiest_core(tmp_path):
     after = [(155 + 5, 965 + 10), (465 + 20, 2895 + 100)]
     assert max_core_util_pct(before, after) == pytest.approx(50.0)
     assert max_core_util_pct(before, before) is None
+    assert core_util_pct(before, after) == [pytest.approx(50.0), pytest.approx(20.0)]
 
 
 def test_run_meta_has_governor_and_irq(tmp_path):
@@ -206,6 +274,7 @@ def test_run_meta_has_governor_and_irq(tmp_path):
     assert meta["cpu_governor"] == {"cpu0": "performance"}
     assert meta["irq_affinity"] == {"eth0": {"35": "0"}}
     assert meta["gpu_backend"] == "none" and meta["page_size_b"] > 0
+    assert meta["board_model"] is None and meta["mem_total_b"] == 8000 * 1024
 
 
 def run_sampler(  ## Roda o amostrador sobre a árvore simulada e devolve as linhas gravadas.

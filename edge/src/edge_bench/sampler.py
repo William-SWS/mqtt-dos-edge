@@ -13,15 +13,17 @@ from edge_bench.metrics import (
     CgroupError,
     CgroupV2,
     cgroup_directory,
+    core_util_pct,
     max_core_util_pct,
     platform_meta,
+    read_board,
     read_core_ticks,
     read_process,
     read_sensors,
 )
 
 
-def sample(  ## Uma linha de amostra: o tick, os relógios, o cgroup, o worker, os sensores e a maior ocupação de um núcleo.
+def sample(  ## Uma linha de amostra: o tick, os relógios, o cgroup, o worker, os sensores, a placa e a ocupação de cada núcleo.
     cgroup: CgroupV2,
     pid: int,
     tick: int,
@@ -39,7 +41,9 @@ def sample(  ## Uma linha de amostra: o tick, os relógios, o cgroup, o worker, 
         **cgroup.snapshot(proc_root),
         **read_process(pid, proc_root),
         **read_sensors(sys_root),
+        **read_board(sys_root, proc_root),
         "cpu_core_util_max_pct": None if before is None else max_core_util_pct(before, ticks),
+        "cpu_core_util_pct": None if before is None else core_util_pct(before, ticks),
     }
     return record, ticks
 

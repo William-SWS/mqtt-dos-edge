@@ -53,6 +53,7 @@ from edge_bench.stress import (
 )
 from edge_bench.validation import (
     LIMIT_PCT,
+    MIB,
     SEED,
     STATS,
     Cell,
@@ -142,6 +143,7 @@ def latency_cell(  ## Uma célula de latência: B, chamadas, aquecimento e caná
     warmup: int,
     cpus: str | None,
     predictor: str = "pipeline",
+    sampler: bool = False,
 ) -> MatrixCell:
     child = [
         "latency",
@@ -156,6 +158,7 @@ def latency_cell(  ## Uma célula de latência: B, chamadas, aquecimento e caná
         label(part, config, level, profile, batch, process),
         child,
         cpus=cpus,
+        sampler=sampler,
         module=MODULE,
         properties=scope_properties(PROFILES_BY_NAME[profile]),
     )
@@ -186,7 +189,13 @@ def plan_manipulation_check(  ## Os dois canários em cada nível de carga, em `
     return shuffled(cells, seed)
 
 
-def plan_load_levels(  ## Cada configuração em cada nível de carga, sem limite de dispositivo, B = 1, R processos novos, tudo em ordem sorteada.
+def batch_calls(  ## Chamadas e aquecimento de cada lote pedido: B = 1 usa `n_calls` e `warmup`; os outros, a tabela fixa dos lotes.
+    batches: Sequence[int], n_calls: int, warmup: int
+) -> dict[int, tuple[int, int]]:
+    return {b: (n_calls, warmup) if b == 1 else ALL_BATCH_CALLS[b] for b in batches}
+
+
+def plan_load_levels(  ## Cada configuração em cada nível de carga e em cada lote pedido (padrão B = 1), sem limite de dispositivo, R processos novos, tudo em ordem sorteada.
     configs_dir: Path,
     configs: Sequence[str] = CONFIGS,
     levels: Sequence[str] = tuple(level.name for level in LEVELS),
@@ -196,19 +205,31 @@ def plan_load_levels(  ## Cada configuração em cada nível de carga, sem limit
     warmup: int = 200,
     cpus: str | None = "2",
     seed: int = SEED,
+    sampler: bool = False,
+    batches: Sequence[int] = (1,),
 ) -> list[MatrixCell]:
     cells = [
         latency_cell(
-            LOAD_LEVELS, configs_dir, c, level, BASELINE_PROFILE, 1, i, n_calls, warmup, cpus
+            LOAD_LEVELS,
+            configs_dir,
+            c,
+            level,
+            BASELINE_PROFILE,
+            b,
+            i,
+            *calls,
+            cpus,
+            sampler=sampler,
         )
         for c in configs
         for level in levels
+        for b, calls in batch_calls(batches, n_calls, warmup).items()
         for i in range(1, processes + 1)
     ]
     return shuffled(cells, seed)
 
 
-def plan_device_profiles(  ## Cada configuração em cada perfil de dispositivo (e a referência sem limite), sem carga, B = 1, R processos novos, em ordem sorteada.
+def plan_device_profiles(  ## Cada configuração em cada perfil de dispositivo (e a referência sem limite) e em cada lote pedido (padrão B = 1), sem carga, R processos novos, em ordem sorteada.
     configs_dir: Path,
     configs: Sequence[str] = CONFIGS,
     profiles: Sequence[str] = tuple(profile.name for profile in PROFILES),
@@ -218,15 +239,27 @@ def plan_device_profiles(  ## Cada configuração em cada perfil de dispositivo 
     warmup: int = 200,
     cpus: str | None = "2",
     seed: int = SEED,
+    sampler: bool = False,
+    batches: Sequence[int] = (1,),
 ) -> list[MatrixCell]:
     if BASELINE_PROFILE not in profiles:
         profiles = (BASELINE_PROFILE, *profiles)
     cells = [
         latency_cell(
-            DEVICE_PROFILES, configs_dir, c, BASELINE_LEVEL, p, 1, i, n_calls, warmup, cpus
+            DEVICE_PROFILES,
+            configs_dir,
+            c,
+            BASELINE_LEVEL,
+            p,
+            b,
+            i,
+            *calls,
+            cpus,
+            sampler=sampler,
         )
         for c in configs
         for p in profiles
+        for b, calls in batch_calls(batches, n_calls, warmup).items()
         for i in range(1, processes + 1)
     ]
     return shuffled(cells, seed)
@@ -392,6 +425,144 @@ def discard_reasons(  ## Por que a célula é descartada: subtensão sempre; fal
     return reasons
 
 
+def resource_summary(  ## O resumo do medidor de uma célula: memória, temperatura, frequência e relógio real, potência, ventoinha, ocupação dos núcleos, pressão, rede e throttling durante ela; vazio sem medidor.
+    prefix: Path,
+) -> dict:
+    samples = read_samples(prefix)
+
+    def values(key: str) -> list:  ## Os valores presentes de um campo nas amostras.
+        return [s[key] for s in samples if s.get(key) is not None]
+
+    peak, pss = values("cg_peak_b"), values("proc_pss_b")
+    temps, freqs = values("temp_c"), values("freq_khz")
+    now = [throttled_bits(t) & THROTTLING_NOW for t in values("throttled")]
+    clocks, power, fans = values("arm_clock_hz"), values("pmic_power_w"), values("fan_rpm")
+    rss_peak, available = values("proc_rss_peak_b"), values("sys_mem_available_b")
+    swap, oom = values("cg_swap_current_b"), values("cg_oom_kills")
+    cores = [u for u in values("cpu_core_util_pct") if None not in u]
+    core_mean = np.mean(cores, axis=0) if cores else []
+    return {
+        "amostras_do_medidor": len(samples) if samples else None,
+        "pico_memoria_cgroup_mib": max(peak) / MIB if peak else None,
+        "pss_max_mib": max(pss) / MIB if pss else None,
+        "temperatura_max_durante_c": max(temps) if temps else None,
+        "frequencia_min_durante_mhz": min(freqs) / 1000 if freqs else None,
+        "frequencia_mediana_durante_mhz": float(np.median(freqs)) / 1000 if freqs else None,
+        "amostras_em_throttling": sum(bool(b) for b in now) if samples else None,
+        "relogio_arm_min_durante_mhz": min(clocks) / 1e6 if clocks else None,
+        "relogio_arm_mediano_durante_mhz": float(np.median(clocks)) / 1e6 if clocks else None,
+        "potencia_media_durante_w": float(np.mean(power)) if power else None,
+        "potencia_max_durante_w": max(power) if power else None,
+        "ventoinha_max_durante_rpm": max(fans) if fans else None,
+        "pico_memoria_residente_mib": max(rss_peak) / MIB if rss_peak else None,
+        "memoria_disponivel_min_sistema_mib": min(available) / MIB if available else None,
+        "swap_do_worker_max_mib": max(swap) / MIB if swap else None,
+        "mortes_por_falta_de_memoria": max(oom) if oom else None,
+        **{f"ocupacao_media_cpu{i}_pct": float(u) for i, u in enumerate(core_mean)},
+        **rate_columns(samples),
+    }
+
+
+def rate_columns(  ## Taxas médias entre a primeira e a última amostra: rede (bytes/s por interface) e pressão de CPU, memória e disco do sistema (% do tempo).
+    samples: list[dict],
+) -> dict:
+    if len(samples) < 2:
+        return {}
+    first, last = samples[0], samples[-1]
+    seconds = (last.get("t_ns", 0) - first.get("t_ns", 0)) / 1e9
+    if seconds <= 0:
+        return {}
+    out = {}
+    for name in ("cpu", "mem", "io"):
+        a, b = first.get(f"sys_{name}_psi_some_us"), last.get(f"sys_{name}_psi_some_us")
+        if a is not None and b is not None:
+            out[f"pressao_{name}_sistema_pct"] = (b - a) / 1e4 / seconds
+    for iface, end in (last.get("net") or {}).items():
+        start = (first.get("net") or {}).get(iface)
+        if start:
+            for key in ("rx_b", "tx_b"):
+                out[f"rede_{iface}_{key.removesuffix('_b')}_bytes_s"] = (
+                    end[key] - start[key]
+                ) / seconds
+    return out
+
+
+TIMELINE_FIELDS = (
+    "temp_c",
+    "arm_clock_hz",
+    "freq_khz",
+    "throttled",
+    "pmic_power_w",
+    "fan_rpm",
+    "cg_mem_current_b",
+    "proc_rss_b",
+    "proc_pss_b",
+    "cg_swap_current_b",
+    "sys_mem_available_b",
+)
+
+
+def read_samples(  ## As amostras do medidor de uma célula; vazio sem medidor.
+    prefix: Path,
+) -> list[dict]:
+    path = sibling(prefix, ".resources.ndjson")
+    if not path.exists():
+        return []
+    lines = (json.loads(line) for line in path.read_text().splitlines() if line.strip())
+    return [s for s in lines if s.get("type") == "sample"]
+
+
+def timeline(  ## Por segundo de medição: as chamadas que terminaram nele (quantas, p50, p95, média) e a amostra do medidor mais próxima do fim dele.
+    prefix: Path, durations_us: np.ndarray, t0_ns: int
+) -> list[dict]:
+    # as chamadas rodam uma atrás da outra; o laço entre elas custa menos de 1 µs
+    second = (np.cumsum(durations_us) // 1e6).astype(int)
+    samples = read_samples(prefix)
+    times = np.array([s["t_ns"] for s in samples])
+    rows = []
+    for chunk_idx in np.split(np.arange(len(second)), np.flatnonzero(np.diff(second)) + 1):
+        chunk = durations_us[chunk_idx]
+        sec = int(second[chunk_idx[0]])
+        row = {
+            "segundo": sec,
+            "chamadas": len(chunk),
+            "p50_us": float(np.percentile(chunk, 50)),
+            "p95_us": float(np.percentile(chunk, 95)),
+            "media_us": float(chunk.mean()),
+        }
+        if samples:
+            nearest = samples[int(np.argmin(np.abs(times - (t0_ns + (sec + 1) * 10**9))))]
+            row |= {key: nearest.get(key) for key in TIMELINE_FIELDS}
+            cores = nearest.get("cpu_core_util_pct") or []
+            row |= {f"ocupacao_cpu{i}_pct": u for i, u in enumerate(cores)}
+        rows.append(row)
+    return rows
+
+
+def condition_resources(  ## O medidor agregado numa condição: mediana do pico de memória e do PSS, temperatura máxima, frequência mínima e amostras em throttling.
+    processes: list[dict],
+) -> dict:
+    def present(key: str) -> list:  ## Os valores presentes de uma coluna nos processos.
+        return [p[key] for p in processes if p.get(key) is not None]
+
+    peak, pss = present("pico_memoria_cgroup_mib"), present("pss_max_mib")
+    temps, freqs = present("temperatura_max_durante_c"), present("frequencia_min_durante_mhz")
+    throttled = present("amostras_em_throttling")
+    clocks, power = present("relogio_arm_min_durante_mhz"), present("potencia_media_durante_w")
+    rss, oom = present("pico_memoria_residente_mib"), present("mortes_por_falta_de_memoria")
+    return {
+        "pico_memoria_cgroup_mib_mediana": float(np.median(peak)) if peak else None,
+        "pss_max_mib_mediana": float(np.median(pss)) if pss else None,
+        "temperatura_max_durante_c": max(temps) if temps else None,
+        "frequencia_min_durante_mhz": min(freqs) if freqs else None,
+        "amostras_em_throttling_total": sum(throttled) if throttled else None,
+        "relogio_arm_min_durante_mhz": min(clocks) if clocks else None,
+        "potencia_media_durante_w_mediana": float(np.median(power)) if power else None,
+        "pico_memoria_residente_mib_max": max(rss) if rss else None,
+        "mortes_por_falta_de_memoria_total": sum(oom) if oom else None,
+    }
+
+
 def response_columns(  ## As mesmas três medidas do descarte, como colunas de resposta: faltas maiores, cobertura do medidor e throttling durante a célula.
     record: dict,
 ) -> dict:
@@ -461,13 +632,16 @@ def run_matrix_cell(  ## Roda uma célula com os estressores do nível em volta 
     stress: dict,
     scope: bool = True,
     cooling: dict | None = None,
+    sampler_cpu: str | None = None,
 ) -> dict:
     level = LEVELS_BY_NAME[matrix_cell.level]
     stressors = Stressors(level, out_dir / "estressores", **stress)
     judge = make_judge(matrix_cell.baseline, out_dir)
     waited = cool_down(**cooling) if cooling else {}
     with stressors:
-        record = run_cell(matrix_cell.cell, out_dir, scope=scope, sampler_cpu=None, judge=judge)
+        record = run_cell(
+            matrix_cell.cell, out_dir, scope=scope, sampler_cpu=sampler_cpu, judge=judge
+        )
         alive = stressors.alive()
         expected = [name for name, _ in stressors.processes]
     extra = stress_record(stressors, alive) | {"estressores": expected}
@@ -488,6 +662,7 @@ def run_matrix(  ## Roda as células na ordem do plano; as que falharem ou forem
     stress: dict | None = None,
     scope: bool = True,
     cooling: dict | None = None,
+    sampler_cpu: str | None = None,
 ) -> list[dict]:
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "ordem.json").write_text(json.dumps([c.cell.label for c in cells], indent=1))
@@ -501,7 +676,12 @@ def run_matrix(  ## Roda as células na ordem do plano; as que falharem ou forem
             if attempt == 2 and records.get(name, {}).get("ok") and records[name]["valid"]:
                 continue
             record = already_valid(out_dir, matrix_cell.cell) or run_matrix_cell(
-                matrix_cell, out_dir, stress=stress or {}, scope=scope, cooling=cooling
+                matrix_cell,
+                out_dir,
+                stress=stress or {},
+                scope=scope,
+                cooling=cooling,
+                sampler_cpu=sampler_cpu,
             )
             records[name] = record
             flag = (
@@ -770,19 +950,24 @@ def ratio_interval(  ## A razão p95(célula) / p95(referência) com IC95% por b
     return ratio, float(low), float(high)
 
 
-def analyze_latency_part(  ## Por configuração e condição (nível, perfil, lote): IC do p50, p95, p99 e média, a degradação contra a referência sem carga e sem limite, os canários e as colunas de resposta; e uma linha por processo.
+def analyze_latency_part(  ## Por configuração e condição (nível, perfil, lote): IC do p50, p95, p99 e média, a degradação contra a referência sem carga e sem limite do mesmo lote, os canários e as colunas de resposta; uma linha por processo; e a linha do tempo por segundo de cada processo.
     directory: Path, part: str, block: int = BLOCK, n_boot: int = 2000
-) -> tuple[list[dict], list[dict]]:
+) -> tuple[list[dict], list[dict], list[dict]]:
     part_dir = directory / part
     cells = load_cells(part_dir, f"{part}__")
     records = all_records(part_dir)
     groups: dict[tuple, list[tuple[dict, dict]]] = {}
-    processes = []
+    processes, timelines = [], []
     for name, cell in sorted(cells.items()):
         info = parse_label(name)
         key = (info["configuracao"], info["nivel"], info["perfil"], info["lote"])
         groups.setdefault(key, []).append((info, cell))
         durations = cell["durations_us"][0]
+        if "t0_ns" in cell["result"]:
+            timelines += [
+                {"rotulo": name} | info | row
+                for row in timeline(part_dir / name, durations, cell["result"]["t0_ns"])
+            ]
         p50, p95, p99 = np.percentile(durations, [50, 95, 99])
         processes.append(
             {"rotulo": name}
@@ -803,6 +988,7 @@ def analyze_latency_part(  ## Por configuração e condição (nível, perfil, l
                 "segundos": cell["seconds"],
             }
             | response_columns(cell)
+            | resource_summary(part_dir / name)
         )
     failed: dict[tuple, int] = {}
     for record in records:
@@ -833,9 +1019,9 @@ def analyze_latency_part(  ## Por configuração e condição (nível, perfil, l
                 line[f"{stat}_meia_largura_pct"] = report["meia_largura_pct"][stat]
             line["limite_meia_largura_p95_pct"] = LIMIT_PCT
             line["p95_dentro_do_limite"] = report["meia_largura_pct"]["p95"] <= LIMIT_PCT
-        base_key = (config, BASELINE_LEVEL, BASELINE_PROFILE, 1)
+        base_key = (config, BASELINE_LEVEL, BASELINE_PROFILE, batch)
         base = groups.get(base_key)
-        if base and len(base) >= 2 and len(members) >= 2 and batch == 1:
+        if base and len(base) >= 2 and len(members) >= 2 and (batch == 1 or part != BATCH_SWEEP):
             base_reps = np.array([cell["durations_us"][0] for _, cell in base])
             ratio, low, high = ratio_interval(reps, base_reps, block, n_boot)
             line |= {
@@ -857,8 +1043,9 @@ def analyze_latency_part(  ## Por configuração e condição (nível, perfil, l
             "faltas_de_pagina_maiores_total": sum(p["faltas_de_pagina_maiores"] or 0 for p in own),
             "processos_com_throttling": sum(bool(p["throttling_durante"]) for p in own),
         }
+        line |= condition_resources(own)
         rows.append(line)
-    return rows, processes
+    return rows, processes, timelines
 
 
 def thermal_drift(  ## A regressão do log da mediana de cada canário contra a ordem de execução (por 100 células) e a temperatura inicial, com efeito fixo por condição; coeficientes com IC95%.
@@ -947,9 +1134,10 @@ def analyze(  ## Analisa as partes que existirem em `directory`, grava os CSVs e
     for part in LATENCY_PARTS:
         if not (directory / part).is_dir():
             continue
-        rows, processes = analyze_latency_part(directory, part, block, n_boot)
+        rows, processes, timelines = analyze_latency_part(directory, part, block, n_boot)
         write_csv(directory / f"{part}_por_condicao.csv", rows)
         write_csv(directory / f"{part}_por_processo.csv", processes)
+        write_csv(directory / f"{part}_linha_do_tempo.csv", timelines)
         summary[part] = {"por_condicao": rows}
         if part != BATCH_SWEEP:
             starts |= {r["label"]: r.get("started", 0.0) for r in all_records(directory / part)}
@@ -1092,6 +1280,23 @@ def build_parser(  ## O parser de `python -m edge_bench.matrix`.
         sub.choices[name].add_argument("--n-calls", type=int, default=10_000)
         sub.choices[name].add_argument("--warmup", type=int, default=200)
         sub.choices[name].add_argument("--skip-manipulation-check", action="store_true")
+        sub.choices[name].add_argument(
+            "--sampler",
+            action="store_true",
+            help="liga o medidor (memória, temperatura e frequência a cada 1 s) em cada célula",
+        )
+        sub.choices[name].add_argument(
+            "--sampler-cpu",
+            default="1",
+            help="núcleo do medidor, fora do worker e dos estressores",
+        )
+        sub.choices[name].add_argument(
+            "--batch",
+            type=int,
+            action="append",
+            choices=list(ALL_BATCH_CALLS),
+            help="repetível; padrão: só 1 (B = 1 usa --n-calls e --warmup)",
+        )
     sub.choices["verificacao-de-manipulacao"].add_argument(
         "--calls", type=int, default=CHECK_CANARY_CALLS
     )
@@ -1175,6 +1380,8 @@ def plan_for(  ## O plano e a pasta da parte pedida na linha de comando.
             n_calls=args.n_calls,
             warmup=args.warmup,
             cpus=args.worker_cpus,
+            sampler=args.sampler,
+            batches=args.batch or (1,),
             **common,
         )
     if args.command == "perfis-de-dispositivo":
@@ -1186,6 +1393,8 @@ def plan_for(  ## O plano e a pasta da parte pedida na linha de comando.
             n_calls=args.n_calls,
             warmup=args.warmup,
             cpus=args.worker_cpus,
+            sampler=args.sampler,
+            batches=args.batch or (1,),
             **common,
         )
     if args.command == "lotes-sem-carga":
@@ -1241,7 +1450,15 @@ def main(  ## `python -m edge_bench.matrix <parte>|analyze`: mede uma parte no r
             if args.cool_to is None
             else {"target_c": args.cool_to, "max_wait_s": args.cool_max_wait}
         )
-        run_matrix(cells, args.out / part, stress=stress, scope=not args.no_scope, cooling=cooling)
+        sampler_cpu = args.sampler_cpu if getattr(args, "sampler", False) else None
+        run_matrix(
+            cells,
+            args.out / part,
+            stress=stress,
+            scope=not args.no_scope,
+            cooling=cooling,
+            sampler_cpu=sampler_cpu,
+        )
         if part == MANIPULATION:
             check = analyze_manipulation(args.out)
             print(f"verificação de manipulação: passou = {check['passou']}")

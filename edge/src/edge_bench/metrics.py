@@ -12,6 +12,13 @@ NETWORK_DEVICE = re.compile(r"^(eth|en|wl)\w*$")
 PSI_FIELD = re.compile(r"(\w+)=([\d.]+)")
 PSS_LINE = re.compile(r"^Pss:\s+(\d+) kB", re.MULTILINE)
 CORE_LINE = re.compile(r"cpu\d+")
+PMIC_LINE = re.compile(r"^\s*(\S+)_([AV]) \w+\(\d+\)=([\d.]+)[AV]\s*$", re.MULTILINE)
+STATUS_FIELDS = {
+    "VmRSS": "proc_rss_b",
+    "VmHWM": "proc_rss_peak_b",
+    "voluntary_ctxt_switches": "proc_voluntary_switches",
+    "nonvoluntary_ctxt_switches": "proc_involuntary_switches",
+}
 
 
 def read_text(  ## O texto do arquivo, ou `None` se ele não existe ou não pode ser lido.
@@ -123,6 +130,8 @@ class CgroupV2:  ## O cgroup v2 de um processo: as leituras do worker e o pico d
         memory = parse_flat_keyed(read_text(self.directory / "memory.stat") or "")
         cpu = parse_flat_keyed(read_text(self.directory / "cpu.stat") or "")
         current = read_text(self.directory / "memory.current")
+        swap = read_text(self.directory / "memory.swap.current")
+        events = parse_flat_keyed(read_text(self.directory / "memory.events") or "")
         return {
             "cg_anon_b": memory.get("anon"),
             "cg_file_b": memory.get("file"),
@@ -132,8 +141,16 @@ class CgroupV2:  ## O cgroup v2 de um processo: as leituras do worker e o pico d
             "cg_cpu_user_us": cpu.get("user_usec"),
             "cg_cpu_system_us": cpu.get("system_usec"),
             "cg_nr_throttled": cpu.get("nr_throttled"),
+            "cg_throttled_us": cpu.get("throttled_usec"),
+            "cg_swap_current_b": None if swap is None else int(swap),
+            "cg_mem_max_events": events.get("max"),
+            "cg_oom_kills": events.get("oom_kill"),
             "cg_cpu_psi_some_us": pressure_some_us(read_text(self.directory / "cpu.pressure")),
+            "cg_mem_psi_some_us": pressure_some_us(read_text(self.directory / "memory.pressure")),
+            "cg_io_psi_some_us": pressure_some_us(read_text(self.directory / "io.pressure")),
             "sys_cpu_psi_some_us": pressure_some_us(read_text(proc_root / "pressure/cpu")),
+            "sys_mem_psi_some_us": pressure_some_us(read_text(proc_root / "pressure/memory")),
+            "sys_io_psi_some_us": pressure_some_us(read_text(proc_root / "pressure/io")),
         }
 
 
@@ -193,13 +210,27 @@ def read_process(  ## As faltas de página, a CPU e o PSS de um processo, lidos 
     rest = stat[stat.rindex(")") + 2 :].split()
     smaps = (proc_root / str(pid) / "smaps_rollup").read_text()
     pss = PSS_LINE.search(smaps)
+    status = parse_status(read_text(proc_root / str(pid) / "status") or "")
     return {
         "proc_minflt": int(rest[7]),
         "proc_majflt": int(rest[9]),
         "proc_utime_ticks": int(rest[11]),
         "proc_stime_ticks": int(rest[12]),
         "proc_pss_b": None if pss is None else int(pss[1]) * 1024,
+        **{name: status.get(field) for field, name in STATUS_FIELDS.items()},
     }
+
+
+def parse_status(  ## Os campos numéricos de `/proc/<pid>/status` e de `/proc/meminfo`; os em kB viram bytes.
+    text: str,
+) -> dict[str, int]:
+    out = {}
+    for line in text.splitlines():
+        key, _, rest = line.partition(":")
+        value = rest.split()
+        if value and value[0].isdigit():
+            out[key] = int(value[0]) * (1024 if value[1:] == ["kB"] else 1)
+    return out
 
 
 def read_core_ticks(  ## Os ticks ocupados e totais de cada núcleo, de `/proc/stat`.
@@ -214,22 +245,95 @@ def read_core_ticks(  ## Os ticks ocupados e totais de cada núcleo, de `/proc/s
     return cores
 
 
+def core_util_pct(  ## A ocupação, em %, de cada núcleo de uma leitura de `read_core_ticks` para a outra; None no núcleo que não andou.
+    before: list[tuple[int, int]], after: list[tuple[int, int]]
+) -> list[float | None]:
+    return [
+        100 * (busy1 - busy0) / (total1 - total0) if total1 > total0 else None
+        for (busy0, total0), (busy1, total1) in zip(before, after, strict=False)
+    ]
+
+
 def max_core_util_pct(  ## A maior ocupação, em %, entre os núcleos que andaram de uma leitura de `read_core_ticks` para a outra.
     before: list[tuple[int, int]], after: list[tuple[int, int]]
 ) -> float | None:
-    shares = [
-        100 * (busy1 - busy0) / (total1 - total0)
-        for (busy0, total0), (busy1, total1) in zip(before, after, strict=False)
-        if total1 > total0
-    ]
+    shares = [share for share in core_util_pct(before, after) if share is not None]
     return max(shares) if shares else None
+
+
+def parse_pmic(  ## A potência somada dos trilhos do PMIC (corrente × tensão de cada trilho com as duas leituras), em W; None sem leituras.
+    text: str | None,
+) -> float | None:
+    readings: dict[str, dict[str, float]] = {}
+    for rail, kind, value in PMIC_LINE.findall(text or ""):
+        readings.setdefault(rail, {})[kind] = float(value)
+    watts = [r["A"] * r["V"] for r in readings.values() if "A" in r and "V" in r]
+    return sum(watts) if watts else None
+
+
+def parse_net_dev(  ## Bytes e pacotes recebidos e enviados de cada interface, de `/proc/net/dev`.
+    text: str | None,
+) -> dict[str, dict[str, int]]:
+    out = {}
+    for line in (text or "").splitlines()[2:]:
+        name, _, rest = line.partition(":")
+        values = rest.split()
+        if len(values) >= 10:
+            out[name.strip()] = {
+                "rx_b": int(values[0]),
+                "rx_pkts": int(values[1]),
+                "tx_b": int(values[8]),
+                "tx_pkts": int(values[9]),
+            }
+    return out
+
+
+def vcgencmd_raw(  ## A saída inteira de `vcgencmd <argumentos>`; `None` se o comando não existe ou falha.
+    *arguments: str,
+) -> str | None:
+    try:
+        done = subprocess.run(
+            ["vcgencmd", *arguments], capture_output=True, text=True, timeout=2, check=True
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout
+
+
+def read_board(  ## O resto da placa neste instante: relógio real do ARM, ventoinha, potência do PMIC, memória livre e swap do sistema, carga e rede.
+    sys_root: Path = Path("/sys"), proc_root: Path = Path("/proc")
+) -> dict:
+    clock = vcgencmd("measure_clock", "arm")
+    fans = sorted((sys_root / "class/hwmon").glob("hwmon*/fan1_input"))
+    fan_rpm = read_text(fans[0]) if fans else None
+    fan_pwm = read_text(fans[0].with_name("pwm1")) if fans else None
+    memory = parse_status(read_text(proc_root / "meminfo") or "")
+    swap = (
+        memory["SwapTotal"] - memory["SwapFree"]
+        if {"SwapTotal", "SwapFree"} <= memory.keys()
+        else None
+    )
+    load = (read_text(proc_root / "loadavg") or "").split()
+    return {
+        "arm_clock_hz": None if clock is None else int(clock),
+        "fan_rpm": None if fan_rpm is None else int(fan_rpm),
+        "fan_pwm": None if fan_pwm is None else int(fan_pwm),
+        "pmic_power_w": parse_pmic(vcgencmd_raw("pmic_read_adc")),
+        "sys_mem_available_b": memory.get("MemAvailable"),
+        "sys_swap_used_b": swap,
+        "sys_load_1m": float(load[0]) if load else None,
+        "net": parse_net_dev(read_text(proc_root / "net/dev")),
+    }
 
 
 def platform_meta(  ## O que a plataforma é e como está controlada: kernel, página, governor, IRQs e a divisão de memória da GPU.
     sys_root: Path = Path("/sys"), proc_root: Path = Path("/proc")
 ) -> dict:
     gpu = vcgencmd("get_mem", "gpu")
+    model = read_text(proc_root / "device-tree/model")
     return {
+        "board_model": None if model is None else model.strip("\x00\n"),
+        "mem_total_b": parse_status(read_text(proc_root / "meminfo") or "").get("MemTotal"),
         "kernel": platform.release(),
         "machine": platform.machine(),
         "page_size_b": os.sysconf("SC_PAGE_SIZE"),

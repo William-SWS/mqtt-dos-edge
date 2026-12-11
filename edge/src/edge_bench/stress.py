@@ -19,6 +19,7 @@ MQTT_PAYLOAD_BYTES = 64
 SETTLE_S = 5.0
 CPU_FULL = ("--cpu", "2", "--cpu-load", "100")
 MEMORY_HELD = ("--vm", "1", "--vm-bytes", "1536M", "--vm-hang", "0")
+MOST_MEMORY_HELD = ("--vm", "1", "--vm-bytes", "6144M", "--vm-hang", "0")
 BANDWIDTH_AND_CARD = ("--stream", "1", "--hdd", "1", "--hdd-bytes", "256M")
 
 
@@ -47,6 +48,7 @@ LEVELS = (
     Level("cpu-100pct-e-mqtt-130-msg-s", CPU_FULL, 130),
     Level("cpu-100pct-e-mqtt-2000-msg-s", CPU_FULL, 2000),
     Level("cpu-100pct-e-1536-mib-ocupados", CPU_FULL + MEMORY_HELD),
+    Level("cpu-100pct-e-6144-mib-ocupados", CPU_FULL + MOST_MEMORY_HELD),
     Level("cpu-ram-banda-de-memoria-e-cartao", CPU_FULL + MEMORY_HELD + BANDWIDTH_AND_CARD),
 )
 MANIPULATION_ORDER = (
